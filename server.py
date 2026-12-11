@@ -1,4 +1,3 @@
-
 import os
 import secrets
 from datetime import datetime, timezone
@@ -12,7 +11,7 @@ mcp = FastMCP("AETHER AI")
 
 @mcp.tool()
 def get_status() -> str:
-    """Check AETHER AI server status."""
+    """Check the AETHER AI server status."""
     return "AETHER AI is online and working!"
 
 
@@ -20,6 +19,76 @@ def get_status() -> str:
 def get_current_time() -> str:
     """Get the current UTC date and time."""
     return datetime.now(timezone.utc).isoformat()
+
+
+@mcp.tool()
+def get_ai_status() -> str:
+    """Show which AI providers are configured, without exposing API keys."""
+    openai_ready = bool(os.environ.get("OPENAI_API_KEY"))
+    gemini_ready = bool(os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY"))
+    return (
+        f"OpenAI: {'configured' if openai_ready else 'not configured'}; "
+        f"Gemini: {'configured' if gemini_ready else 'not configured'}; "
+        "API keys are never returned."
+    )
+
+
+@mcp.tool()
+def ask_ai(prompt: str, provider: str = "auto") -> str:
+    """Ask AETHER AI. provider can be 'auto', 'openai', or 'gemini'. Auto tries OpenAI first, then Gemini."""
+    prompt = prompt.strip()
+    if not prompt:
+        return "Please provide a prompt."
+    if len(prompt) > 20000:
+        return "Prompt is too long. Please keep it under 20,000 characters."
+
+    provider = provider.strip().lower()
+    if provider not in {"auto", "openai", "gemini"}:
+        return "Invalid provider. Choose 'auto', 'openai', or 'gemini'."
+
+    openai_key = os.environ.get("OPENAI_API_KEY")
+    gemini_key = os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY")
+
+    if provider == "openai":
+        order = ["openai"]
+    elif provider == "gemini":
+        order = ["gemini"]
+    else:
+        order = ["openai", "gemini"]
+
+    errors = []
+    for name in order:
+        key = openai_key if name == "openai" else gemini_key
+        if not key:
+            errors.append(f"{name}: API key is not configured")
+            continue
+
+        try:
+            if name == "openai":
+                from openai import OpenAI
+
+                client = OpenAI(api_key=key)
+                model = os.environ.get("OPENAI_MODEL", "gpt-6.2-astra")
+                response = client.responses.create(model=model, input=prompt)
+                answer = response.output_text
+            else:
+                from google import genai
+
+                client = genai.Client(api_key=key)
+                model = os.environ.get("GEMINI_MODEL", "gemini-3.8-flash")
+                response = client.models.generate_content(model=model, contents=prompt)
+                answer = response.text
+
+            if not answer:
+                raise RuntimeError("The provider returned an empty response.")
+            return f"[AETHER AI | {name.upper()} | {model}]\n{answer}"
+        except Exception as exc:
+            # Keep provider errors useful while never printing credentials.
+            errors.append(f"{name}: {type(exc).__name__}: {str(exc)[:300]}")
+            if provider != "auto":
+                break
+
+    return "AETHER AI could not generate a response. " + " | ".join(errors)
 
 
 app = mcp.streamable_http_app()
