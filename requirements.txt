@@ -1,4 +1,5 @@
-
 mcp[cli]<2
 starlette
 uvicorn
+openai
+google-genai
