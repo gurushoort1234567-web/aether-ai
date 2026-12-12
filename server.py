@@ -10,6 +10,16 @@ mcp = FastMCP("AETHER AI")
 
 
 @mcp.tool()
+def greet_user(first_name: str, last_name: str) -> str:
+    """Greet a user by first and last name. Useful for testing the AETHER AI MCP connection."""
+    first_name = first_name.strip()
+    last_name = last_name.strip()
+    if not first_name or not last_name:
+        return "Please provide both first_name and last_name."
+    return f"Hello, {first_name} {last_name}! Welcome to AETHER AI MCP Server."
+
+
+@mcp.tool()
 def get_status() -> str:
     """Check the AETHER AI server status."""
     return "AETHER AI is online and working!"
