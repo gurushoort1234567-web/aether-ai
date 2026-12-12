@@ -1,11 +1,38 @@
 import os
 import secrets
 
+from mcp.server.fastmcp import FastMCP
 from starlette.applications import Starlette
 from starlette.requests import Request
 from starlette.responses import HTMLResponse, JSONResponse
-from starlette.routing import Route
+from starlette.routing import Mount, Route
 import uvicorn
+
+
+mcp = FastMCP("AETHER Test Chatbot")
+
+
+@mcp.tool()
+def get_status() -> str:
+    """Check whether the AETHER test chatbot MCP server is online."""
+    return "AETHER Test Chatbot MCP server is online."
+
+
+@mcp.tool()
+def echo_message(message: str) -> str:
+    """Echo a message to verify MCP Inspector tool calls."""
+    message = message.strip()
+    if not message:
+        return "Please provide a message."
+    if len(message) > 4000:
+        return "Message is too long (maximum 4000 characters)."
+    return f"AETHER MCP received: {message}"
+
+
+@mcp.tool()
+def get_ai_status() -> str:
+    """Check whether an OpenAI API key is configured without revealing it."""
+    return "OpenAI: " + ("configured" if os.environ.get("OPENAI_API_KEY") else "not configured")
 
 
 PAGE = """<!doctype html>
@@ -25,7 +52,7 @@ input{background:#0f1726;color:white;width:100%;margin:8px 0}
 form{display:flex;gap:8px}form input{flex:1;margin:0}button{background:#76a9fa;color:#101522;font-weight:700;border:0;cursor:pointer}
 </style></head>
 <body><main><h1>🤖 AETHER AI — Test Chatbot</h1>
-<div class="muted">Standalone test interface · Health endpoint: /health</div>
+<div class="muted">MCP endpoint: /mcp · Health endpoint: /health</div>
 <label class="muted" for="token">Chat API token</label><input id="token" type="password" placeholder="Paste CHATBOT_API_TOKEN">
 <div id="messages" aria-live="polite"><div class="msg bot">Hi! Send a message to test the chatbot server.</div></div>
 <form id="form"><input id="message" autocomplete="off" placeholder="Type a message…" required><button>Send</button></form>
@@ -39,8 +66,34 @@ catch(err){add('Request failed: '+err.message,'bot');status.textContent='Error';
 </script></body></html>"""
 
 
+class BearerAuthMiddleware:
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http":
+            return await self.app(scope, receive, send)
+
+        expected = os.environ.get("CHATBOT_API_TOKEN") or os.environ.get("MCP_API_TOKEN", "")
+        if not expected:
+            response = JSONResponse(
+                {"error": "Set CHATBOT_API_TOKEN in Render environment variables."},
+                status_code=503,
+            )
+            return await response(scope, receive, send)
+
+        headers = dict(scope.get("headers", []))
+        auth = headers.get(b"authorization", b"").decode("latin-1")
+        supplied = auth[7:] if auth.startswith("Bearer ") else ""
+        if not supplied or not secrets.compare_digest(supplied, expected):
+            response = JSONResponse({"error": "Unauthorized"}, status_code=401)
+            return await response(scope, receive, send)
+
+        return await self.app(scope, receive, send)
+
+
 async def health(request: Request):
-    return JSONResponse({"status": "ok", "service": "AETHER Test Chatbot"})
+    return JSONResponse({"status": "ok", "service": "AETHER Test Chatbot", "mcp": "/mcp"})
 
 
 async def home(request: Request):
@@ -87,10 +140,13 @@ async def chat(request: Request):
     })
 
 
+# Keep the public web UI and health/chat routes, then expose the MCP app at /mcp.
+# FastMCP handles its own /mcp route inside this mounted ASGI application.
 app = Starlette(debug=False, routes=[
     Route("/", home, methods=["GET"]),
     Route("/health", health, methods=["GET"]),
     Route("/chat", chat, methods=["POST"]),
+    Mount("/", app=BearerAuthMiddleware(mcp.streamable_http_app())),
 ])
 
 
