@@ -1,7 +1,7 @@
 import os
 import secrets
 from datetime import datetime, timezone
-
+from mcp.server.transport_security import TransportSecuritySettings
 from mcp.server.fastmcp import FastMCP
 from starlette.responses import JSONResponse
 from starlette.routing import Route
@@ -101,7 +101,16 @@ def ask_ai(prompt: str, provider: str = "auto") -> str:
     return "AETHER AI could not generate a response. " + " | ".join(errors)
 
 
-app = mcp.streamable_http_app()
+security = TransportSecuritySettings(
+    allowed_hosts=[
+        "aether-ai-n89u.onrender.com",
+        "aether-ai-n89u.onrender.com:*"
+    ]
+)
+
+app = mcp.streamable_http_app(
+    transport_security=security
+)
 
 
 async def health(request):
