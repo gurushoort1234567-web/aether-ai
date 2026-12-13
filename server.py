@@ -44,16 +44,18 @@ def get_ai_status() -> str:
     """Show which AI providers are configured, without exposing API keys."""
     openai_ready = bool(os.environ.get("OPENAI_API_KEY"))
     gemini_ready = bool(os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY"))
+    groq_ready = bool(os.environ.get("GROQ_API_KEY"))
     return (
         f"OpenAI: {'configured' if openai_ready else 'not configured'}; "
         f"Gemini: {'configured' if gemini_ready else 'not configured'}; "
+        f"Groq: {'configured' if groq_ready else 'not configured'}; "
         "API keys are never returned."
     )
 
 
 @mcp.tool()
 def ask_ai(prompt: str, provider: str = "auto") -> str:
-    """Ask AETHER AI. provider can be 'auto', 'openai', or 'gemini'. Auto tries OpenAI first, then Gemini."""
+    """Ask AETHER AI. provider can be 'auto', 'openai', 'gemini', or 'groq'."""
     prompt = prompt.strip()
     if not prompt:
         return "Please provide a prompt."
@@ -61,32 +63,48 @@ def ask_ai(prompt: str, provider: str = "auto") -> str:
         return "Prompt is too long. Please keep it under 20,000 characters."
 
     provider = provider.strip().lower()
-    if provider not in {"auto", "openai", "gemini"}:
-        return "Invalid provider. Choose 'auto', 'openai', or 'gemini'."
+    if provider not in {"auto", "openai", "gemini", "groq"}:
+        return "Invalid provider. Choose 'auto', 'openai', 'gemini', or 'groq'."
 
     openai_key = os.environ.get("OPENAI_API_KEY")
     gemini_key = os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY")
+    groq_key = os.environ.get("GROQ_API_KEY")
 
     if provider == "openai":
         order = ["openai"]
     elif provider == "gemini":
         order = ["gemini"]
+    elif provider == "groq":
+        order = ["groq"]
     else:
-        order = ["openai", "gemini"]
+        # Prefer Groq, then Gemini; OpenAI remains a final fallback if configured.
+        order = ["groq", "gemini", "openai"]
 
     errors = []
     for name in order:
-        key = openai_key if name == "openai" else gemini_key
+        key = {
+            "openai": openai_key,
+            "gemini": gemini_key,
+            "groq": groq_key,
+        }[name]
         if not key:
             errors.append(f"{name}: API key is not configured")
             continue
 
         try:
-            if name == "openai":
+            if name in {"openai", "groq"}:
                 from openai import OpenAI
 
-                client = OpenAI(api_key=key)
-                model = os.environ.get("OPENAI_MODEL", "gpt-6.2-astra")
+                if name == "groq":
+                    client = OpenAI(
+                        api_key=key,
+                        base_url="https://api.groq.com/openai/v1",
+                    )
+                    model = os.environ.get("GROQ_MODEL", "openai/gpt-oss-20b")
+                else:
+                    client = OpenAI(api_key=key)
+                    model = os.environ.get("OPENAI_MODEL", "gpt-6.2-astra")
+
                 response = client.responses.create(model=model, input=prompt)
                 answer = response.output_text
             else:
