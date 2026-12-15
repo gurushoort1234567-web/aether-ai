@@ -11,7 +11,9 @@ mcp = FastMCP(
     transport_security=TransportSecuritySettings(
         allowed_hosts=[
             "aether-ai-n89u.onrender.com",
-            "aether-ai-n89u.onrender.com:*"
+            "aether-ai-n89u.onrender.com:*",
+            "aether-ai-fallback-test.onrender.com",
+            "aether-ai-fallback-test.onrender.com:*"
         ]
     )
 )
