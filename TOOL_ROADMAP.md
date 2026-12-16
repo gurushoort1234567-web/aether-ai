@@ -1,6 +1,6 @@
 # AETHER AI — 52-Tool Implementation Roadmap
 
-This roadmap extends the existing 10-tool autonomous-agent core. It describes implementation scope, not connected third-party capabilities.
+This roadmap extends the existing 10-tool autonomous-agent core. All 52 planned new tools are now registered on the feature branch (62 total including the original core). Registration does not mean third-party data/API integrations are connected.
 
 ## Scope
 - Existing tools: 10
@@ -81,6 +81,13 @@ Live/current claims require a configured reliable source and freshness metadata.
 
 ## Daily Automatic Briefing
 The briefing combines available finance/market updates, gaming news, Instagram/YouTube trends and important news. Missing sources must be disclosed, not fabricated. Scheduling and delivery require a real scheduler and user-selected delivery channel; do not claim notifications are active until configured.
+
+## Implementation status
+
+- [x] All 52 planned new tools registered across the five tool groups.
+- [x] Instagram and YouTube platform scope applied.
+- [ ] Full testing phase (starts only after all tools have been added).
+- [ ] Configure verified live data/API integrations and persistent scheduling where required.
 
 ## Implementation and release order
 1. Preserve production `main`.
