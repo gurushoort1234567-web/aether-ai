@@ -63,6 +63,53 @@ class AIProviderTests(unittest.TestCase):
         genai_module.Client.assert_called_once_with(api_key="test-gemini-key")
         openai_module.OpenAI.assert_called_once()
 
+    def test_auto_groq_uses_groq_first_when_it_succeeds(self):
+        groq_client = MagicMock()
+        groq_client.chat.completions.create.return_value.choices = [
+            types.SimpleNamespace(message=types.SimpleNamespace(content="Groq response"))
+        ]
+        openai_module = types.ModuleType("openai")
+        openai_module.OpenAI = MagicMock(return_value=groq_client)
+
+        gemini_client = MagicMock()
+        genai_module = types.ModuleType("google.genai")
+        genai_module.Client = MagicMock(return_value=gemini_client)
+
+        with patch.dict(
+            "os.environ",
+            {"GROQ_API_KEY": "test-groq-key", "GEMINI_API_KEY": "test-gemini-key"},
+            clear=True,
+        ), patch.dict(sys.modules, self._fake_modules(openai_module, genai_module)):
+            result = server.ask_ai("Test prompt", "auto_groq")
+
+        self.assertIn("[AETHER AI | GROQ |", result)
+        self.assertIn("Groq response", result)
+        openai_module.OpenAI.assert_called_once()
+        genai_module.Client.assert_not_called()
+
+    def test_auto_groq_falls_back_from_groq_to_gemini(self):
+        groq_client = MagicMock()
+        groq_client.chat.completions.create.side_effect = RuntimeError("Groq unavailable")
+        openai_module = types.ModuleType("openai")
+        openai_module.OpenAI = MagicMock(return_value=groq_client)
+
+        gemini_client = MagicMock()
+        gemini_client.models.generate_content.return_value.text = "Gemini response"
+        genai_module = types.ModuleType("google.genai")
+        genai_module.Client = MagicMock(return_value=gemini_client)
+
+        with patch.dict(
+            "os.environ",
+            {"GROQ_API_KEY": "test-groq-key", "GEMINI_API_KEY": "test-gemini-key"},
+            clear=True,
+        ), patch.dict(sys.modules, self._fake_modules(openai_module, genai_module)):
+            result = server.ask_ai("Test prompt", "auto_groq")
+
+        self.assertIn("[AETHER AI | GEMINI |", result)
+        self.assertIn("Gemini response", result)
+        openai_module.OpenAI.assert_called_once()
+        genai_module.Client.assert_called_once_with(api_key="test-gemini-key")
+
     def test_auto_reports_failure_when_both_providers_fail(self):
         gemini_client = MagicMock()
         gemini_client.models.generate_content.side_effect = RuntimeError("Gemini unavailable")
