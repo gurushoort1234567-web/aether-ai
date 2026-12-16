@@ -171,6 +171,11 @@ def recall_memory(query: str = "", limit: int = 10) -> str:
     return json.dumps(core_recall(query, limit), ensure_ascii=False)
 
 
+from social_media_tools import register_social_tools
+
+register_social_tools(mcp, ask_ai, core_get_task)
+
+
 app = mcp.streamable_http_app()
 
 
