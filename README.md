@@ -51,7 +51,7 @@ The feature branch adds 13 tools for **Instagram and YouTube only**:
 Facebook and TikTok are not supported in this version. Credentials belong in protected environment secrets, never source control or SQLite. A credential being present does not prove an API connection works.
 
 ## Planned tool groups
-The feature branch is implementing the remaining Finance/Trading, Gaming, Core Intelligence and Safety/Control tools according to `TOOL_ROADMAP.md`. Live data, reminders, scheduling and external actions must report unavailable until their real integrations are configured.
+The feature branch now registers all 62 tools (10 existing core tools plus 52 new tools across Social, Finance/Trading, Gaming, Core Intelligence and Safety/Control). Live data, reminders, scheduling and external actions must report unavailable until their real integrations are configured. The full testing phase begins only after this complete registration milestone.
 
 ## Tests
 ```bash
