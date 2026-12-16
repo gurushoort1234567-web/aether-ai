@@ -54,7 +54,7 @@ def get_ai_status() -> str:
 
 @mcp.tool()
 def ask_ai(prompt: str, provider: str = "auto") -> str:
-    """Ask AETHER AI. provider can be 'auto', 'gemini', or 'groq'."""
+    """Ask AETHER AI. auto tries Gemini then Groq; auto_groq tries Groq then Gemini; gemini/groq use one provider only."""
     prompt = prompt.strip()
     if not prompt:
         return "Please provide a prompt."
@@ -62,8 +62,8 @@ def ask_ai(prompt: str, provider: str = "auto") -> str:
         return "Prompt is too long. Please keep it under 20,000 characters."
 
     provider = provider.strip().lower()
-    if provider not in {"auto", "gemini", "groq"}:
-        return "Invalid provider. Choose 'auto', 'gemini', or 'groq'. "
+    if provider not in {"auto", "auto_groq", "gemini", "groq"}:
+        return "Invalid provider. Choose 'auto' (Gemini then Groq), 'auto_groq' (Groq then Gemini), 'gemini', or 'groq'."
 
     gemini_key = os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY")
     groq_key = os.environ.get("GROQ_API_KEY")
@@ -72,6 +72,9 @@ def ask_ai(prompt: str, provider: str = "auto") -> str:
         order = ["gemini"]
     elif provider == "groq":
         order = ["groq"]
+    elif provider == "auto_groq":
+        # Prefer Groq, then fall back to Gemini.
+        order = ["groq", "gemini"]
     else:
         # Prefer Gemini, then fall back to Groq.
         order = ["gemini", "groq"]
