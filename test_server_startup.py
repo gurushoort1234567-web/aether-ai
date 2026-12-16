@@ -27,7 +27,8 @@ async def asgi_request(path, headers=(), application=None):
         "client": ("127.0.0.1", 12345),
         "server": ("testserver", 80),
     }
-    target = application or server.app\n    await target(scope, receive, send)
+    target = application or server.app
+    await target(scope, receive, send)
     return next(message["status"] for message in messages
                 if message["type"] == "http.response.start")
 
