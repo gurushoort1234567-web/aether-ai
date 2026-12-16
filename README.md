@@ -57,6 +57,16 @@ Use the bearer-token header when connecting an MCP client.
 - `remember_fact(content, category)`
 - `recall_memory(query, limit)`
 
+## Social Media Manager
+
+The feature branch registers 13 Social Media Manager tools:
+- Account status, profile, analytics (views/likes/followers), and comment reading.
+- AI-assisted reply suggestions, post drafts, captions/hashtags, content calendars, post ideas, and content drafts.
+- Trend and competitor research tools fail closed until a live research source is configured.
+- Publishing requires a recorded approval and an official platform adapter; it currently fails closed and does not publish.
+
+Platform credentials must be stored as protected environment secrets, never in source control or SQLite memory. A credential being present is not treated as proof that an API connection works.
+
 ## Tests
 
 ```bash
