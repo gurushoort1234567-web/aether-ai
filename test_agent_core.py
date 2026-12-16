@@ -32,8 +32,15 @@ class AgentCoreTests(unittest.TestCase):
         saved = remember("Prefers Punjabi explanations", "preference", self.db)
         self.assertTrue(saved["saved"])
         self.assertEqual(len(recall("Punjabi", db_path=self.db)), 1)
-        with self.assertRaises(ValueError):
-            remember("API_KEY: abc123", db_path=self.db)
+        for secret_text in (
+            "API_KEY: abc123",
+            "My password is hunter2",
+            "Bearer abc123",
+            "refresh_token=abc123",
+        ):
+            with self.subTest(secret_text=secret_text):
+                with self.assertRaises(ValueError):
+                    remember(secret_text, db_path=self.db)
 
 
 if __name__ == "__main__":
