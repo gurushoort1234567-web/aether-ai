@@ -73,8 +73,8 @@ def ask_ai(prompt: str, provider: str = "auto") -> str:
     elif provider == "groq":
         order = ["groq"]
     else:
-        # Prefer Groq, then Gemini.
-        order = ["groq", "gemini"]
+        # Prefer Gemini, then fall back to Groq.
+        order = ["gemini", "groq"]
 
     errors = []
     for name in order:
