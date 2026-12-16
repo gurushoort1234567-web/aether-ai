@@ -114,7 +114,7 @@ def ask_ai(prompt: str, provider: str = "auto") -> str:
         except Exception as exc:
             # Keep provider errors useful while never printing credentials.
             errors.append(f"{name}: {type(exc).__name__}: {str(exc)[:300]}")
-            if provider != "auto":
+            if provider not in {"auto", "auto_groq"}:
                 break
 
     return "AETHER AI could not generate a response. " + " | ".join(errors)
