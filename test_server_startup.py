@@ -5,7 +5,7 @@ from unittest.mock import patch
 import server
 
 
-async def asgi_request(path, headers=()):
+async def asgi_request(path, headers=(), application=None):
     messages = []
 
     async def receive():
@@ -27,7 +27,7 @@ async def asgi_request(path, headers=()):
         "client": ("127.0.0.1", 12345),
         "server": ("testserver", 80),
     }
-    await server.app(scope, receive, send)
+    target = application or server.app\n    await target(scope, receive, send)
     return next(message["status"] for message in messages
                 if message["type"] == "http.response.start")
 
@@ -70,11 +70,18 @@ class ServerHttpAuthTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(status, 401)
 
     async def test_correct_token_passes_auth_middleware(self):
+        async def downstream(scope, receive, send):
+            from starlette.responses import Response
+            await Response(status_code=204)(scope, receive, send)
+
+        protected_app = server.BearerAuthMiddleware(downstream)
         with patch.dict(os.environ, {"MCP_API_TOKEN": "test-secret"}):
             status = await asgi_request(
-                "/mcp", [(b"authorization", b"Bearer test-secret")]
+                "/mcp",
+                [(b"authorization", b"Bearer test-secret")],
+                application=protected_app,
             )
-            self.assertNotEqual(status, 401)
+            self.assertEqual(status, 204)
 
 
 if __name__ == "__main__":
