@@ -4,64 +4,61 @@ AETHER AI is a personal intelligence and automation service built with the Model
 
 ## Current capabilities
 
-- `get_status` — confirms that the AETHER AI MCP service is responding.
-- `get_current_time` — returns the current UTC date and time in ISO 8601 format.
-- `/health` — public HTTP health-check endpoint that returns the service status.
+- MCP status, UTC time, greeting, and AI-provider status tools.
+- `ask_ai` with Groq and Gemini provider selection/fallback.
+- Safe agent task planning, task lookup, explicit approval recording, and local SQLite memory.
+- Public `/health` endpoint for Render health checks.
+- Bearer-token authentication for MCP requests.
+
+## Agent core safety boundary
+
+The first agent core records plans and memory. It does **not** execute arbitrary shell commands, place trades, publish social posts, spend money, or send messages. Tasks that appear to involve external side effects are marked `awaiting_approval`. Recording approval only changes the task state; a separate, explicitly implemented and permissioned tool would still be required to perform the action.
+
+Memory is stored in SQLite. Set `AETHER_DB_PATH` to a persistent disk path in production if memory must survive service redeploys. Do not store passwords, API keys, bearer tokens, or other secrets in memory.
 
 ## Run locally
 
-1. Create and activate a Python virtual environment.
-2. Install dependencies:
+```bash
+python -m venv .venv
+# Activate the environment, then:
+pip install -r requirements.txt
+export MCP_API_TOKEN="replace-with-a-long-random-secret"
+python server.py
+```
 
-   ```bash
-   pip install -r requirements.txt
-   ```
+The server listens on port `10000` by default, or the port provided by `PORT`.
 
-3. Set an API token in your environment. Do not commit the token to Git:
+## Render configuration
 
-   **Linux/macOS**
-   ```bash
-   export MCP_API_TOKEN="replace-with-a-long-random-secret"
-   python server.py
-   ```
+The repository includes `render.yaml`. Configure provider keys in Render Dashboard → your service → Environment:
 
-   **PowerShell**
-   ```powershell
-   $env:MCP_API_TOKEN = "replace-with-a-long-random-secret"
-   python server.py
-   ```
+- `GROQ_API_KEY` (optional)
+- `GEMINI_API_KEY` (optional; `GOOGLE_API_KEY` is also accepted by the server)
+- `MCP_API_TOKEN` (required for MCP requests)
+- `AETHER_DB_PATH` (optional; use a mounted persistent-disk path to retain memory across deploys)
 
-The server listens on port `10000` by default, or the port provided by the `PORT` environment variable.
+Never commit API keys or tokens to GitHub. The `/health` endpoint is intentionally public; MCP requests require `Authorization: Bearer <MCP_API_TOKEN>`.
 
-## Deploy on Render
+## MCP endpoint
 
-The repository includes `render.yaml` for a Python web service.
+The FastMCP Streamable HTTP endpoint is `/mcp`, so the deployed URL is:
 
-1. Create a new Blueprint deployment in Render and select this repository.
-2. Render generates the `MCP_API_TOKEN` environment variable from the Blueprint configuration.
-3. Keep the token private. Do not paste it into GitHub, screenshots, or public messages.
-4. Deploy the service and check the `/health` endpoint.
+`https://aether-ai-n89u.onrender.com/mcp`
 
-Add both provider keys in Render Dashboard → your AETHER AI service → Environment:
+Use the bearer-token header when connecting an MCP client.
 
-- `OPENAI_API_KEY` — your OpenAI API key.
-- `GEMINI_API_KEY` — your Google Gemini API key.
+## Tools
 
-Both keys are optional individually, but configure both to enable automatic fallback. Never commit either key to the repository. The service provides `get_ai_status` to check whether each key is configured, and `ask_ai(prompt, provider)` where provider is `auto`, `openai`, or `gemini`. In auto mode it tries OpenAI first and falls back to Gemini if OpenAI is unavailable or errors.
+- `get_status`, `get_current_time`, `greet_user`, `get_ai_status`
+- `ask_ai(prompt, provider)` where provider is `auto`, `groq`, or `gemini`
+- `agent_plan(request)`
+- `agent_task_status(task_id)`
+- `agent_approve_task(task_id)` — records approval only; does not execute the task
+- `remember_fact(content, category)`
+- `recall_memory(query, limit)`
 
-The default model names can be overridden with `OPENAI_MODEL` and `GEMINI_MODEL` environment variables.
+## Tests
 
-The MCP HTTP endpoint is served by the FastMCP Streamable HTTP application. The application requires an `Authorization: Bearer <MCP_API_TOKEN>` header for MCP requests. The `/health` endpoint is intentionally public for platform health checks.
-
-## Security notes
-
-- Configure `MCP_API_TOKEN` as a secret environment variable in the hosting platform.
-- Requests without a valid bearer token are rejected.
-- Use a long, randomly generated token and rotate it if it may have been exposed.
-- Never commit secrets or include them in screenshots.
-
-## Project files
-
-- `server.py` — MCP tools, HTTP health check, and bearer-token authentication.
-- `requirements.txt` — Python dependencies.
-- `render.yaml` — Render deployment configuration.
+```bash
+python -m unittest -v
+```
