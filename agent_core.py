@@ -10,9 +10,10 @@ import os
 import re
 import sqlite3
 import uuid
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterator
 
 DEFAULT_DB = os.environ.get("AETHER_DB_PATH", "aether_ai.db")
 
@@ -22,37 +23,49 @@ APPROVAL_TERMS = (
     "change password", "withdraw", "subscribe",
 )
 
+SECRET_PATTERN = re.compile(
+    r"(?i)\\b(api[_ -]?key|password|passwd|bearer|access[_ -]?token|"
+    r"refresh[_ -]?token|secret|private[_ -]?key)\\b"
+    r"\\s*(?:[:=]|\\bis\\b)\\s*\\S+"
+)
+
 
 def _now() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
-def _connect(db_path: str | None = None) -> sqlite3.Connection:
+@contextmanager
+def _connect(db_path: str | None = None) -> Iterator[sqlite3.Connection]:
+    """Open a database connection and always close it after the operation."""
     path = db_path or DEFAULT_DB
     if path != ":memory:":
         Path(path).expanduser().resolve().parent.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(path, timeout=10)
     conn.row_factory = sqlite3.Row
-    conn.execute("""
-        CREATE TABLE IF NOT EXISTS tasks (
-            id TEXT PRIMARY KEY,
-            request TEXT NOT NULL,
-            status TEXT NOT NULL,
-            requires_approval INTEGER NOT NULL,
-            steps_json TEXT NOT NULL,
-            created_at TEXT NOT NULL,
-            updated_at TEXT NOT NULL
-        )
-    """)
-    conn.execute("""
-        CREATE TABLE IF NOT EXISTS memories (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            category TEXT NOT NULL,
-            content TEXT NOT NULL,
-            created_at TEXT NOT NULL
-        )
-    """)
-    return conn
+    try:
+        with conn:
+            conn.execute("""
+                CREATE TABLE IF NOT EXISTS tasks (
+                    id TEXT PRIMARY KEY,
+                    request TEXT NOT NULL,
+                    status TEXT NOT NULL,
+                    requires_approval INTEGER NOT NULL,
+                    steps_json TEXT NOT NULL,
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                )
+            """)
+            conn.execute("""
+                CREATE TABLE IF NOT EXISTS memories (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    category TEXT NOT NULL,
+                    content TEXT NOT NULL,
+                    created_at TEXT NOT NULL
+                )
+            """)
+            yield conn
+    finally:
+        conn.close()
 
 
 def _steps_for(request: str) -> list[str]:
@@ -133,8 +146,10 @@ def remember(content: str, category: str = "general",
         raise ValueError("Please provide something to remember.")
     if len(content) > 2000:
         raise ValueError("Memory must be 2,000 characters or fewer.")
-    if re.search(r"(?i)(api[_ -]?key|password|bearer\s+|access[_ -]?token|secret)\s*[:=]", content):
-        raise ValueError("For safety, do not store passwords, API keys, or access tokens in memory.")
+    if SECRET_PATTERN.search(content):
+        raise ValueError(
+            "For safety, do not store passwords, API keys, or access tokens in memory."
+        )
 
     with _connect(db_path) as conn:
         cursor = conn.execute(
