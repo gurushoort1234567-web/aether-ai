@@ -24,9 +24,9 @@ APPROVAL_TERMS = (
 )
 
 SECRET_PATTERN = re.compile(
-    r"(?i)\b(api[_ -]?key|password|passwd|bearer|access[_ -]?token|"
+    r"(?i)(?:\b(api[_ -]?key|password|passwd|access[_ -]?token|"
     r"refresh[_ -]?token|secret|private[_ -]?key)\b"
-    r"\s*(?:[:=]|\bis\b)\s*\S+"
+    r"\s*(?:[:=]|\bis\b)\s*\S+|\bbearer\s+\S+)"
 )
 
 
