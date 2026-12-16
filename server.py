@@ -1,3 +1,4 @@
+import json
 import os
 import secrets
 from datetime import datetime, timezone
@@ -114,6 +115,57 @@ def ask_ai(prompt: str, provider: str = "auto") -> str:
                 break
 
     return "AETHER AI could not generate a response. " + " | ".join(errors)
+
+
+from agent_core import (
+    approve_task as core_approve_task,
+    get_task as core_get_task,
+    plan_task as core_plan_task,
+    recall as core_recall,
+    remember as core_remember,
+)
+
+
+@mcp.tool()
+def agent_plan(request: str) -> str:
+    """Create a safe step-by-step task plan. This tool does not execute external actions."""
+    try:
+        return json.dumps(core_plan_task(request), ensure_ascii=False)
+    except ValueError as exc:
+        return json.dumps({"error": str(exc)}, ensure_ascii=False)
+
+
+@mcp.tool()
+def agent_task_status(task_id: str) -> str:
+    """Retrieve a previously created agent task by its ID."""
+    task = core_get_task(task_id)
+    if task is None:
+        return json.dumps({"error": "Task not found."})
+    return json.dumps(task, ensure_ascii=False)
+
+
+@mcp.tool()
+def agent_approve_task(task_id: str) -> str:
+    """Record user approval for a planned side-effecting task; this does not execute it."""
+    try:
+        return json.dumps(core_approve_task(task_id), ensure_ascii=False)
+    except ValueError as exc:
+        return json.dumps({"error": str(exc)}, ensure_ascii=False)
+
+
+@mcp.tool()
+def remember_fact(content: str, category: str = "general") -> str:
+    """Save a non-secret fact in AETHER AI's local SQLite memory."""
+    try:
+        return json.dumps(core_remember(content, category), ensure_ascii=False)
+    except ValueError as exc:
+        return json.dumps({"error": str(exc)}, ensure_ascii=False)
+
+
+@mcp.tool()
+def recall_memory(query: str = "", limit: int = 10) -> str:
+    """Search AETHER AI's saved memory. Never stores or returns API credentials."""
+    return json.dumps(core_recall(query, limit), ensure_ascii=False)
 
 
 app = mcp.streamable_http_app()
