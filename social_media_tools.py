@@ -25,7 +25,7 @@ def _draft(ai_generate, instruction):
     return ai_generate(instruction, "auto")
 
 
-def register_social_tools(mcp, ai_generate, get_approved_task=None):
+def register_social_tools(mcp, ai_generate, get_approved_task=None, search_fn=None):
     """Register all 13 Social Media Manager tools."""
 
     @mcp.tool()
@@ -134,8 +134,16 @@ def register_social_tools(mcp, ai_generate, get_approved_task=None):
         selected = _validate_platform(platform, allow_all=True)
         if not selected:
             return _json({"error": "platform must be instagram, youtube, or all"})
-        return _json({"status": "unavailable", "topic": topic, "platform": selected,
-                      "region": region, "reason": "No live trend-research source is configured."})
+        if search_fn is None:
+            return _json({"status": "unavailable", "topic": topic, "platform": selected,
+                          "region": region, "reason": "No live trend-research source is configured."})
+        try:
+            result = search_fn(f"Recent {selected} content trends about {topic} in {region}", 5, "news", "week")
+            result.update({"topic": topic, "platform": selected, "region": region,
+                           "note": "Web research signals only; not official platform trend analytics."})
+            return _json(result)
+        except Exception as exc:
+            return _json({"status": "provider_error", "reason": type(exc).__name__})
 
     @mcp.tool()
     def social_publish_post(platform: str, account_id: str, post_text: str,
@@ -191,6 +199,18 @@ def register_social_tools(mcp, ai_generate, get_approved_task=None):
         selected = _validate_platform(platform, allow_all=True)
         if not selected:
             return _json({"error": "platform must be instagram, youtube, or all"})
-        return _json({"status": "unavailable", "topic": topic, "competitors": competitors,
-                      "platform": selected, "region": region,
-                      "reason": "No live web/social research connector is configured."})
+        if search_fn is None:
+            return _json({"status": "unavailable", "topic": topic, "competitors": competitors,
+                          "platform": selected, "region": region,
+                          "reason": "No live web/social research connector is configured."})
+        try:
+            query = f"{selected} content research about {topic} in {region}"
+            if competitors.strip():
+                query += f"; competitor research: {competitors}"
+            result = search_fn(query, 5, "general")
+            result.update({"topic": topic, "competitors": competitors, "platform": selected,
+                           "region": region,
+                           "note": "Public web research only; private account analytics are not accessed."})
+            return _json(result)
+        except Exception as exc:
+            return _json({"status": "provider_error", "reason": type(exc).__name__})
