@@ -171,13 +171,14 @@ def recall_memory(query: str = "", limit: int = 10) -> str:
     return json.dumps(core_recall(query, limit), ensure_ascii=False)
 
 
+from api_clients import tavily_search
 from social_media_tools import register_social_tools
 from finance_tools import register_finance_tools
 from gaming_tools import register_gaming_tools
 from intelligence_tools import register_intelligence_tools
 from safety_tools import register_safety_tools
 
-register_social_tools(mcp, ask_ai, core_get_task)
+register_social_tools(mcp, ask_ai, core_get_task, tavily_search)
 register_finance_tools(mcp, ask_ai)
 register_gaming_tools(mcp, ask_ai)
 register_intelligence_tools(mcp, ask_ai)
