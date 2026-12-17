@@ -1,45 +1,54 @@
 """Finance and trading information tools. No brokerage execution is implemented."""
 import json
+from api_clients import ProviderError, coingecko_price, indian_stock, tavily_search
 
 
 def _j(value):
     return json.dumps(value, ensure_ascii=False)
 
 
+def _safe_call(fn, *args, **kwargs):
+    try:
+        return _j(fn(*args, **kwargs))
+    except ProviderError as exc:
+        return _j({"status": "provider_error", "reason": str(exc)})
+
+
 def register_finance_tools(mcp, ai_generate):
     @mcp.tool()
     def get_market_status(market: str = "NSE") -> str:
-        """Get live market session status when a market-data adapter is configured."""
+        """Get market status; unavailable until a dedicated exchange-session source is configured."""
         return _j({"status": "unavailable", "market": market,
-                   "reason": "No live market-data adapter is configured."})
+                   "reason": "The configured IndianAPI stock endpoint does not document an exchange-session status endpoint."})
 
     @mcp.tool()
     def get_stock_price(symbol: str, exchange: str = "NSE") -> str:
-        """Get a live stock quote with source and timestamp when configured."""
+        """Get an Indian stock quote from IndianAPI, with provider and retrieval timestamp."""
         if not symbol.strip():
             return _j({"error": "symbol is required"})
-        return _j({"status": "unavailable", "symbol": symbol, "exchange": exchange,
-                   "reason": "No verified quote provider is configured."})
+        if exchange.strip().upper() not in {"NSE", "BSE"}:
+            return _j({"error": "exchange must be NSE or BSE"})
+        return _safe_call(indian_stock, symbol, exchange)
 
     @mcp.tool()
     def get_crypto_price(symbol: str, currency: str = "USD") -> str:
-        """Get a live crypto quote with source and timestamp when configured."""
-        if not symbol.strip():
-            return _j({"error": "symbol is required"})
-        return _j({"status": "unavailable", "symbol": symbol, "currency": currency,
-                   "reason": "No verified crypto quote provider is configured."})
+        """Get a CoinGecko crypto quote and 24-hour change."""
+        if not symbol.strip() or not currency.strip():
+            return _j({"error": "symbol and currency are required"})
+        return _safe_call(coingecko_price, symbol, currency)
 
     @mcp.tool()
     def get_nifty_data(index: str = "NIFTY 50") -> str:
-        """Get Nifty index values with source and timestamp when configured."""
+        """Nifty index data is unavailable until a documented index endpoint is configured."""
         return _j({"status": "unavailable", "index": index,
-                   "reason": "No verified NSE data source is configured."})
+                   "reason": "The currently documented IndianAPI stock endpoint covers company quotes; a verified index endpoint has not been configured."})
 
     @mcp.tool()
     def get_market_news(topic: str = "Indian stock market", limit: int = 10) -> str:
-        """Get current finance news with links and publication timestamps when configured."""
-        return _j({"status": "unavailable", "topic": topic, "limit": max(1, min(int(limit), 25)),
-                   "reason": "No current news/search adapter is configured."})
+        """Search current finance news using Tavily and return source links and dates when available."""
+        if not topic.strip():
+            return _j({"error": "topic is required"})
+        return _safe_call(tavily_search, topic, max(1, min(int(limit), 10)), "news", "week")
 
     @mcp.tool()
     def get_stock_analysis(symbol: str, horizon: str = "long-term",
