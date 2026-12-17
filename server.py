@@ -7,14 +7,20 @@ from mcp.server.fastmcp import FastMCP
 from starlette.responses import JSONResponse
 from starlette.routing import Route
 
+# Render supplies the hostname assigned to each service. Keep the production
+# hostname explicitly allowed and add the current service hostname so the
+# same feature branch can run safely on an isolated staging service.
+_render_hostname = os.environ.get("RENDER_EXTERNAL_HOSTNAME", "").strip()
+_allowed_hosts = [
+    "aether-ai-n89u.onrender.com",
+    "aether-ai-n89u.onrender.com:*",
+]
+if _render_hostname:
+    _allowed_hosts.extend([_render_hostname, f"{_render_hostname}:*"])
+
 mcp = FastMCP(
     "AETHER AI",
-    transport_security=TransportSecuritySettings(
-        allowed_hosts=[
-            "aether-ai-n89u.onrender.com",
-            "aether-ai-n89u.onrender.com:*"
-        ]
-    )
+    transport_security=TransportSecuritySettings(allowed_hosts=_allowed_hosts)
 )
 
 
