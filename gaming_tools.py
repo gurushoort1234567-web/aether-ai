@@ -1,5 +1,6 @@
 """Gaming information and AI-guidance tools."""
 import json
+from api_clients import ProviderError, tavily_search
 
 
 def _j(x):
@@ -8,23 +9,31 @@ def _j(x):
 
 def register_gaming_tools(mcp, ai_generate):
     def unavailable(kind, game, detail=""):
-        return _j({"status": "unavailable", "category": kind, "game": game,
-                   "detail": detail, "reason": "No verified live gaming-news/data source is configured."})
+        try:
+            result = tavily_search(f"{game} {kind} {detail} latest news updates", 5, "news", "week")
+            if result.get("status") == "ok":
+                result.update({"category": kind, "game": game})
+                return _j(result)
+            return _j({"status": "unavailable", "category": kind, "game": game,
+                       "detail": detail, "reason": result.get("reason", "No live gaming source configured.")})
+        except ProviderError as exc:
+            return _j({"status": "provider_error", "category": kind, "game": game,
+                       "reason": str(exc)})
 
     @mcp.tool()
     def get_gaming_news(game: str = "gaming", region: str = "global") -> str:
-        """Get current gaming news when a reliable news source is configured."""
-        return unavailable("news", game, region)
+        """Get recent gaming news via Tavily; results include source URLs."""
+        return unavailable("gaming news", game, region)
 
     @mcp.tool()
     def get_game_updates(game: str) -> str:
-        """Get current game patch/update information from a verified source."""
-        return unavailable("updates", game)
+        """Search recent game patch and update information via Tavily."""
+        return unavailable("game updates", game)
 
     @mcp.tool()
     def get_game_events(game: str, region: str = "global") -> str:
-        """Get current game events and schedules from a verified source."""
-        return unavailable("events", game, region)
+        """Search current game events and schedules via Tavily."""
+        return unavailable("game events", game + " " + region)
 
     @mcp.tool()
     def get_game_guides(game: str, topic: str, skill_level: str = "beginner") -> str:
@@ -54,18 +63,18 @@ def register_gaming_tools(mcp, ai_generate):
 
     @mcp.tool()
     def get_game_requirements(game: str, platform: str = "Android") -> str:
-        """Explain how to verify a game's device requirements; no live spec database is connected."""
-        return unavailable("requirements", game, platform)
+        """Search for published game device requirements via Tavily."""
+        return unavailable("device requirements", game, platform)
 
     @mcp.tool()
     def get_gaming_tournaments(game: str = "all", region: str = "global") -> str:
-        """Get current gaming tournament information from a verified source."""
-        return unavailable("tournaments", game, region)
+        """Search current gaming tournament information via Tavily."""
+        return unavailable("gaming tournaments", game, region)
 
     @mcp.tool()
     def get_gaming_esports_news(game: str = "esports", region: str = "global") -> str:
-        """Get current esports news from a verified source."""
-        return unavailable("esports_news", game, region)
+        """Search recent esports news via Tavily."""
+        return unavailable("esports news", game, region)
 
     @mcp.tool()
     def get_gaming_tips(game: str, situation: str = "general",
