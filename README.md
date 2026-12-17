@@ -28,9 +28,21 @@ Configure provider keys in Render Dashboard → service → Environment:
 - `GROQ_API_KEY` (optional)
 - `GEMINI_API_KEY` (optional; `GOOGLE_API_KEY` is also accepted)
 - `MCP_API_TOKEN` (required for MCP requests)
+- `INDIANAPI_KEY` (optional; Free/Hobby plan uses `https://stock.indianapi.in`)
+- `COINGECKO_API_KEY` (optional; Demo API key)
+- `TAVILY_API_KEY` (optional)
+- `INDIANAPI_BASE_URL` (optional; defaults to Free/Hobby host)
+- `INDIANAPI_KEY_HEADER` (optional; defaults to `x-api-key` if provider account documentation specifies a different header, override it here)
 - `AETHER_DB_PATH` (optional; use a mounted persistent-disk path)
 
 Never commit keys/tokens. The `/health` endpoint is public; MCP requests require `Authorization: Bearer <MCP_API_TOKEN>`.
+
+## Data integrations
+- CoinGecko Demo API: crypto spot quotes using the documented `x-cg-demo-api-key` header.
+- IndianAPI: company quotes through `/stock?name=...`; Free/Hobby base host is `stock.indianapi.in`. API key header is configurable as `INDIANAPI_KEY_HEADER` because the public endpoint guide does not clearly specify the header name.
+- Tavily: live web/news search with bearer authentication. Used by web search, finance news, gaming news/updates, and on-demand briefing.
+- Nifty index/session status remains unavailable until a documented index/session endpoint is configured.
+- No brokerage orders, automated trades, social publishing, reminders, or scheduled notifications are enabled.
 
 ## MCP endpoint
 `https://aether-ai-n89u.onrender.com/mcp`
@@ -42,16 +54,12 @@ Never commit keys/tokens. The `/health` endpoint is public; MCP requests require
 - `remember_fact(content, category)`, `recall_memory(query, limit)`
 
 ## Social Media Manager
-The feature branch adds 13 tools for **Instagram and YouTube only**:
-- Account status, profile, analytics and comment reading.
-- Reply suggestions, post drafts, captions, content calendars, ideas and scripts.
-- Trend and competitor research tools report unavailable until live sources are configured.
-- Publishing requires exact approval and an official platform adapter; it currently fails closed and does not publish.
+The feature branch adds 13 tools for **Instagram and YouTube only**. Account reads, analytics, comments, live trend research and publishing still require official OAuth/API adapters. Publishing remains blocked.
 
 Facebook and TikTok are not supported in this version. Credentials belong in protected environment secrets, never source control or SQLite. A credential being present does not prove an API connection works.
 
 ## Planned tool groups
-The feature branch now registers all 62 tools (10 existing core tools plus 52 new tools across Social, Finance/Trading, Gaming, Core Intelligence and Safety/Control). Live data, reminders, scheduling and external actions must report unavailable until their real integrations are configured. The full testing phase begins only after this complete registration milestone.
+The feature branch registers all 62 tools (10 existing core tools plus 52 new tools across Social, Finance/Trading, Gaming, Core Intelligence and Safety/Control).
 
 ## Tests
 ```bash
