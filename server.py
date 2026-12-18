@@ -1,3 +1,5 @@
+import asyncio
+import json
 import os
 import secrets
 from datetime import datetime, timezone
@@ -6,14 +8,20 @@ from mcp.server.fastmcp import FastMCP
 from starlette.responses import JSONResponse
 from starlette.routing import Route
 
+# Render supplies the hostname assigned to each service. Keep the production
+# hostname explicitly allowed and add the current service hostname so the
+# same feature branch can run safely on an isolated staging service.
+_render_hostname = os.environ.get("RENDER_EXTERNAL_HOSTNAME", "").strip()
+_allowed_hosts = [
+    "aether-ai-n89u.onrender.com",
+    "aether-ai-n89u.onrender.com:*",
+]
+if _render_hostname:
+    _allowed_hosts.extend([_render_hostname, f"{_render_hostname}:*"])
+
 mcp = FastMCP(
     "AETHER AI",
-    transport_security=TransportSecuritySettings(
-        allowed_hosts=[
-            "aether-ai-n89u.onrender.com",
-            "aether-ai-n89u.onrender.com:*"
-        ]
-    )
+    transport_security=TransportSecuritySettings(allowed_hosts=_allowed_hosts)
 )
 
 
@@ -51,9 +59,8 @@ def get_ai_status() -> str:
     )
 
 
-@mcp.tool()
-def ask_ai(prompt: str, provider: str = "auto") -> str:
-    """Ask AETHER AI. provider can be 'auto', 'gemini', or 'groq'."""
+def _ask_ai_sync(prompt: str, provider: str = "auto") -> str:
+    """Ask AETHER AI. auto tries Gemini then Groq; auto_groq tries Groq then Gemini; gemini/groq use one provider only."""
     prompt = prompt.strip()
     if not prompt:
         return "Please provide a prompt."
@@ -61,8 +68,8 @@ def ask_ai(prompt: str, provider: str = "auto") -> str:
         return "Prompt is too long. Please keep it under 20,000 characters."
 
     provider = provider.strip().lower()
-    if provider not in {"auto", "gemini", "groq"}:
-        return "Invalid provider. Choose 'auto', 'gemini', or 'groq'. "
+    if provider not in {"auto", "auto_groq", "gemini", "groq"}:
+        return "Invalid provider. Choose 'auto' (Gemini then Groq), 'auto_groq' (Groq then Gemini), 'gemini', or 'groq'."
 
     gemini_key = os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY")
     groq_key = os.environ.get("GROQ_API_KEY")
@@ -71,9 +78,12 @@ def ask_ai(prompt: str, provider: str = "auto") -> str:
         order = ["gemini"]
     elif provider == "groq":
         order = ["groq"]
-    else:
-        # Prefer Groq, then Gemini.
+    elif provider == "auto_groq":
+        # Prefer Groq, then fall back to Gemini.
         order = ["groq", "gemini"]
+    else:
+        # Prefer Gemini, then fall back to Groq.
+        order = ["gemini", "groq"]
 
     errors = []
     for name in order:
@@ -89,6 +99,8 @@ def ask_ai(prompt: str, provider: str = "auto") -> str:
                 client = OpenAI(
                     api_key=key,
                     base_url="https://api.groq.com/openai/v1",
+                    timeout=15.0,
+                    max_retries=0,
                 )
                 model = os.environ.get("GROQ_MODEL", "openai/gpt-oss-20b")
                 response = client.chat.completions.create(
@@ -98,8 +110,15 @@ def ask_ai(prompt: str, provider: str = "auto") -> str:
                 answer = response.choices[0].message.content
             else:
                 from google import genai
+                from google.genai import types
 
-                client = genai.Client(api_key=key)
+                client = genai.Client(
+                    api_key=key,
+                    http_options=types.HttpOptions(
+                        timeout=15000,
+                        retry_options=types.HttpRetryOptions(attempts=1),
+                    ),
+                )
                 model = os.environ.get("GEMINI_MODEL", "gemini-3.8-flash")
                 response = client.models.generate_content(model=model, contents=prompt)
                 answer = response.text
@@ -110,10 +129,81 @@ def ask_ai(prompt: str, provider: str = "auto") -> str:
         except Exception as exc:
             # Keep provider errors useful while never printing credentials.
             errors.append(f"{name}: {type(exc).__name__}: {str(exc)[:300]}")
-            if provider != "auto":
+            if provider not in {"auto", "auto_groq"}:
                 break
 
     return "AETHER AI could not generate a response. " + " | ".join(errors)
+
+
+@mcp.tool()
+async def ask_ai(prompt: str, provider: str = "auto") -> str:
+    """Ask AETHER AI without blocking the server event loop; auto tries Gemini then Groq."""
+    return await asyncio.to_thread(_ask_ai_sync, prompt, provider)
+
+
+from agent_core import (
+    approve_task as core_approve_task,
+    get_task as core_get_task,
+    plan_task as core_plan_task,
+    recall as core_recall,
+    remember as core_remember,
+)
+
+
+@mcp.tool()
+def agent_plan(request: str) -> str:
+    """Create a safe step-by-step task plan. This tool does not execute external actions."""
+    try:
+        return json.dumps(core_plan_task(request), ensure_ascii=False)
+    except ValueError as exc:
+        return json.dumps({"error": str(exc)}, ensure_ascii=False)
+
+
+@mcp.tool()
+def agent_task_status(task_id: str) -> str:
+    """Retrieve a previously created agent task by its ID."""
+    task = core_get_task(task_id)
+    if task is None:
+        return json.dumps({"error": "Task not found."})
+    return json.dumps(task, ensure_ascii=False)
+
+
+@mcp.tool()
+def agent_approve_task(task_id: str) -> str:
+    """Record user approval for a planned side-effecting task; this does not execute it."""
+    try:
+        return json.dumps(core_approve_task(task_id), ensure_ascii=False)
+    except ValueError as exc:
+        return json.dumps({"error": str(exc)}, ensure_ascii=False)
+
+
+@mcp.tool()
+def remember_fact(content: str, category: str = "general") -> str:
+    """Save a non-secret fact in AETHER AI's local SQLite memory."""
+    try:
+        return json.dumps(core_remember(content, category), ensure_ascii=False)
+    except ValueError as exc:
+        return json.dumps({"error": str(exc)}, ensure_ascii=False)
+
+
+@mcp.tool()
+def recall_memory(query: str = "", limit: int = 10) -> str:
+    """Search AETHER AI's saved memory. Never stores or returns API credentials."""
+    return json.dumps(core_recall(query, limit), ensure_ascii=False)
+
+
+from api_clients import tavily_search
+from social_media_tools import register_social_tools
+from finance_tools import register_finance_tools
+from gaming_tools import register_gaming_tools
+from intelligence_tools import register_intelligence_tools
+from safety_tools import register_safety_tools
+
+register_social_tools(mcp, _ask_ai_sync, core_get_task, tavily_search)
+register_finance_tools(mcp, _ask_ai_sync)
+register_gaming_tools(mcp, _ask_ai_sync)
+register_intelligence_tools(mcp, _ask_ai_sync)
+register_safety_tools(mcp, core_get_task, core_plan_task)
 
 
 app = mcp.streamable_http_app()

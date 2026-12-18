@@ -2,7 +2,7 @@ name: Python Package
 
 on:
   push:
-    branches: [main]
+    branches: [main, feature/aether-ai-52-tools]
   pull_request:
     branches: [main]
 
@@ -26,6 +26,9 @@ jobs:
           python -m pip install --upgrade pip
           python -m pip install -r requirements.txt
           python -m pip install flake8
+
+      - name: Run unit tests
+        run: python -m unittest -v
 
       - name: Check Python syntax
         run: python -m compileall -q .

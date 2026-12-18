@@ -1,4 +1,3 @@
-
 services:
   - type: web
     name: aether-ai
@@ -11,7 +10,7 @@ services:
     envVars:
       - key: MCP_API_TOKEN
         generateValue: true
-      - key: OPENAI_API_KEY
+      - key: GROQ_API_KEY
         sync: false
       - key: GEMINI_API_KEY
         sync: false
