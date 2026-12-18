@@ -1,3 +1,4 @@
+import asyncio
 import json
 import os
 import secrets
@@ -58,8 +59,7 @@ def get_ai_status() -> str:
     )
 
 
-@mcp.tool()
-def ask_ai(prompt: str, provider: str = "auto") -> str:
+def _ask_ai_sync(prompt: str, provider: str = "auto") -> str:
     """Ask AETHER AI. auto tries Gemini then Groq; auto_groq tries Groq then Gemini; gemini/groq use one provider only."""
     prompt = prompt.strip()
     if not prompt:
@@ -99,6 +99,8 @@ def ask_ai(prompt: str, provider: str = "auto") -> str:
                 client = OpenAI(
                     api_key=key,
                     base_url="https://api.groq.com/openai/v1",
+                    timeout=15.0,
+                    max_retries=0,
                 )
                 model = os.environ.get("GROQ_MODEL", "openai/gpt-oss-20b")
                 response = client.chat.completions.create(
@@ -108,8 +110,15 @@ def ask_ai(prompt: str, provider: str = "auto") -> str:
                 answer = response.choices[0].message.content
             else:
                 from google import genai
+                from google.genai import types
 
-                client = genai.Client(api_key=key)
+                client = genai.Client(
+                    api_key=key,
+                    http_options=types.HttpOptions(
+                        timeout=15000,
+                        retry_options=types.HttpRetryOptions(attempts=1),
+                    ),
+                )
                 model = os.environ.get("GEMINI_MODEL", "gemini-3.8-flash")
                 response = client.models.generate_content(model=model, contents=prompt)
                 answer = response.text
@@ -124,6 +133,12 @@ def ask_ai(prompt: str, provider: str = "auto") -> str:
                 break
 
     return "AETHER AI could not generate a response. " + " | ".join(errors)
+
+
+@mcp.tool()
+async def ask_ai(prompt: str, provider: str = "auto") -> str:
+    """Ask AETHER AI without blocking the server event loop; auto tries Gemini then Groq."""
+    return await asyncio.to_thread(_ask_ai_sync, prompt, provider)
 
 
 from agent_core import (
@@ -184,10 +199,10 @@ from gaming_tools import register_gaming_tools
 from intelligence_tools import register_intelligence_tools
 from safety_tools import register_safety_tools
 
-register_social_tools(mcp, ask_ai, core_get_task, tavily_search)
-register_finance_tools(mcp, ask_ai)
-register_gaming_tools(mcp, ask_ai)
-register_intelligence_tools(mcp, ask_ai)
+register_social_tools(mcp, _ask_ai_sync, core_get_task, tavily_search)
+register_finance_tools(mcp, _ask_ai_sync)
+register_gaming_tools(mcp, _ask_ai_sync)
+register_intelligence_tools(mcp, _ask_ai_sync)
 register_safety_tools(mcp, core_get_task, core_plan_task)
 
 
