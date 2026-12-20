@@ -5,6 +5,7 @@ on:
     branches: [main, feature/aether-ai-52-tools]
   pull_request:
     branches: [main]
+  workflow_dispatch:
 
 jobs:
   build-linux:
@@ -35,7 +36,5 @@ jobs:
 
       - name: Lint with flake8
         run: |
-          # Fail on syntax errors and undefined names.
           python -m flake8 . --count --select=E9,F63,F7,F82 --show-source --statistics
-          # Report style issues as warnings without failing the build.
           python -m flake8 . --count --exit-zero --max-complexity=10 --max-line-length=127 --statistics

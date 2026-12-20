@@ -1,4 +1,5 @@
 import json
+from unittest.mock import patch
 import unittest
 
 from finance_tools import register_finance_tools
@@ -142,16 +143,22 @@ class NewToolRegistrationTests(unittest.TestCase):
         self.assertIn("Nothing was published", result["reason"])
 
     def test_external_data_tools_fail_closed_without_integrations(self):
-        for name, kwargs in (
-            ("get_stock_price", {"symbol": "RELIANCE"}),
-            ("get_crypto_price", {"symbol": "BTC"}),
-            ("get_gaming_news", {}),
-            ("web_search", {"query": "test"}),
-            ("social_trend_research", {"topic": "test"}),
-        ):
-            with self.subTest(tool=name):
-                result = json.loads(self.mcp.tools[name](**kwargs))
-                self.assertIn(result["status"], {"unavailable", "partial_unavailable"})
+        unavailable_result = {
+            "status": "unavailable",
+            "reason": "TAVILY_API_KEY is not configured."
+        }
+        with patch("gaming_tools.tavily_search", return_value=unavailable_result), \
+             patch("intelligence_tools.tavily_search", return_value=unavailable_result):
+            for name, kwargs in (
+                ("get_stock_price", {"symbol": "RELIANCE"}),
+                ("get_crypto_price", {"symbol": "BTC"}),
+                ("get_gaming_news", {}),
+                ("web_search", {"query": "test"}),
+                ("social_trend_research", {"topic": "test"}),
+            ):
+                with self.subTest(tool=name):
+                    result = json.loads(self.mcp.tools[name](**kwargs))
+                    self.assertIn(result["status"], {"unavailable", "partial_unavailable"})
 
     def test_reminders_are_not_reported_as_scheduled(self):
         result = json.loads(self.mcp.tools["create_reminder"](
