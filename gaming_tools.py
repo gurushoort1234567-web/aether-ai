@@ -108,13 +108,14 @@ def register_gaming_tools(mcp, ai_generate):
                 event_terms = (
                     "event", "events", "festival", "prize path",
                     "mission", "missions", "seasonal", "in-game event",
+                    "popularity battle", "crazy weekend",
                 )
                 detail_terms = (
                     "schedule", "reward", "rewards", "prize",
                     "december", "january", "starts", "ends",
                     "available", "until", "runs",
                     "announcement", "announced", "launch",
-                    "launched", "celebration",
+                    "launched", "celebration", "battle period",
                 )
 
                 return (
@@ -275,50 +276,54 @@ def register_gaming_tools(mcp, ai_generate):
             return {"event_status": "UNCONFIRMED"}
 
         date_pattern = (
-            r"([A-Z][a-z]+\s+\d{1,2},\s+\d{4})"
+            r"([A-Z][a-z]+\s+\d{1,2}(?:,\s+\d{4})?)"
             r"\s*(?:–|—|-|\bto\b)\s*"
             r"([A-Z][a-z]+\s+\d{1,2},\s+\d{4})"
         )
 
         def extract_event_name(prefix):
             lines = [line.strip() for line in prefix.splitlines() if line.strip()]
-            if not lines:
-                return "Unknown event"
+            ignored = ("availability:", "registration:", "battle period:")
+            generic = {"events", "event", "availability"}
 
-            current_line = lines[-1]
-            if "(" in current_line:
-                candidate = current_line.rsplit("(", 1)[0]
-            elif current_line.lower().startswith("availability:"):
-                candidate = ""
-            else:
-                candidate = current_line
+            for line in reversed(lines):
+                if line.lower().startswith(ignored):
+                    continue
 
-            if not candidate.strip():
-                for previous in reversed(lines[:-1]):
-                    cleaned = re.sub(r"^#+\s*", "", previous).strip()
-                    if cleaned and not cleaned.lower().startswith("availability:"):
-                        candidate = cleaned
-                        break
+                if line.startswith(">"):
+                    if "battle period:" in line.lower():
+                        continue
+                    continue
 
-            candidate = re.sub(r"^#+\s*", "", candidate).strip()
-            candidate = re.sub(r"^[-*•]\s*", "", candidate).strip()
-            candidate = re.sub(r"\s+", " ", candidate).strip(" :-–—")
+                if line.startswith("#"):
+                    candidate = re.sub(r"^#+\s*", "", line).strip()
+                else:
+                    candidate = re.sub(r"^[-*•]\s*", "", line)
 
-            if " - " in candidate:
-                candidate = candidate.rsplit(" - ", 1)[-1].strip()
+                candidate = re.sub(r"\s+", " ", candidate)
+                candidate = candidate.strip(" ():-–—")
 
-            if not candidate or candidate.lower() in {"events", "availability"}:
-                return "Unknown event"
+                if " - " in candidate:
+                    candidate = candidate.rsplit(" - ", 1)[-1].strip()
 
-            return candidate
+                candidate = candidate.strip(" ():-–—")
+                if candidate and candidate.lower() not in generic:
+                    return candidate
+
+            return "Unknown event"
 
         date_ranges = []
         today = date.today()
-
         for match in re.finditer(date_pattern, source_text):
             try:
-                start_date = datetime.strptime(match.group(1), "%B %d, %Y").date()
                 end_date = datetime.strptime(match.group(2), "%B %d, %Y").date()
+                first_text = match.group(1)
+                if "," in first_text:
+                    start_date = datetime.strptime(first_text, "%B %d, %Y").date()
+                else:
+                    start_date = datetime.strptime(
+                        f"{first_text}, {end_date.year}", "%B %d, %Y"
+                    ).date()
             except ValueError:
                 continue
 
@@ -336,6 +341,35 @@ def register_gaming_tools(mcp, ai_generate):
                 "event_name": extract_event_name(source_text[:match.start()]),
                 "start_date": start_date.isoformat(),
                 "end_date": end_date.isoformat(),
+                "event_status": status,
+            })
+
+        range_spans = [
+            match.span() for match in re.finditer(date_pattern, source_text)
+        ]
+        single_date_pattern = (
+            r"(?<![\w])([A-Z][a-z]+\s+\d{1,2},\s+\d{4})"
+            r"(?!\s*(?:–|—|-|\bto\b))"
+        )
+        for match in re.finditer(single_date_pattern, source_text):
+            if any(start <= match.start() < end for start, end in range_spans):
+                continue
+            try:
+                event_date = datetime.strptime(
+                    match.group(1), "%B %d, %Y"
+                ).date()
+            except ValueError:
+                continue
+            if today < event_date:
+                status = "UPCOMING_CONFIRMED"
+            elif today == event_date:
+                status = "LIVE_CONFIRMED"
+            else:
+                status = "EXPIRED"
+            date_ranges.append({
+                "event_name": extract_event_name(source_text[:match.start()]),
+                "start_date": event_date.isoformat(),
+                "end_date": event_date.isoformat(),
                 "event_status": status,
             })
 
@@ -431,40 +465,36 @@ def register_gaming_tools(mcp, ai_generate):
                         for domain in official_hosts
                     )
 
-                if not any(
-                    isinstance(item, dict) and is_official_event_source(item)
+                official_queries = (
+                    'site:battlegroundsmobileindia.com '
+                    '"Battlegrounds Mobile India" event festival rewards',
+                    '("Battlegrounds Mobile India" OR BGMI) '
+                    'event announcement site:krafton.com OR site:krafton.in',
+                )
+
+                seen_urls = {
+                    str(item.get("url") or "").strip().lower()
                     for item in current_results
-                ):
-                    official_queries = (
-                        'site:battlegroundsmobileindia.com '
-                        '"Battlegrounds Mobile India" event festival rewards',
-                        '("Battlegrounds Mobile India" OR BGMI) '
-                        'event announcement site:krafton.com OR site:krafton.in',
+                    if isinstance(item, dict) and item.get("url")
+                }
+
+                for official_query in official_queries:
+                    official_result = tavily_search(
+                        official_query, 5, "general", None
                     )
+                    if official_result.get("status") != "ok":
+                        continue
 
-                    seen_urls = {
-                        str(item.get("url") or "").strip().lower()
-                        for item in current_results
-                        if isinstance(item, dict) and item.get("url")
-                    }
-
-                    for official_query in official_queries:
-                        official_result = tavily_search(
-                            official_query, 5, "general", None
-                        )
-                        if official_result.get("status") != "ok":
+                    for item in official_result.get("results") or []:
+                        if not isinstance(item, dict):
                             continue
+                        url = str(item.get("url") or "").strip().lower()
+                        if not url or url in seen_urls:
+                            continue
+                        seen_urls.add(url)
+                        current_results.append(item)
 
-                        for item in official_result.get("results") or []:
-                            if not isinstance(item, dict):
-                                continue
-                            url = str(item.get("url") or "").strip().lower()
-                            if not url or url in seen_urls:
-                                continue
-                            seen_urls.add(url)
-                            current_results.append(item)
-
-                    result["results"] = current_results
+                result["results"] = current_results
 
             if result.get("status") == "ok":
                 results = result.get("results") or []
@@ -553,7 +583,9 @@ def register_gaming_tools(mcp, ai_generate):
     @mcp.tool()
     def get_game_events(game: str, region: str = "global") -> str:
         """Search current game events and schedules via Tavily."""
-        return unavailable("game events", game, region)
+        if not isinstance(game, str) or not game.strip():
+            return _j({"error": "game is required"})
+        return unavailable("game events", game.strip(), region)
 
     @mcp.tool()
     def get_game_guides(game: str, topic: str, skill_level: str = "beginner") -> str:
