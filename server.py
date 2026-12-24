@@ -4,7 +4,7 @@ import os
 import secrets
 from datetime import datetime, timezone
 from mcp.server.transport_security import TransportSecuritySettings
-from mcp.server.fastmcp import FastMCP
+from mcp.server.fastmcp import FastMCP, Context
 from starlette.responses import JSONResponse
 from starlette.routing import Route
 
@@ -142,6 +142,8 @@ async def ask_ai(prompt: str, provider: str = "auto") -> str:
 
 
 from agent_core import (
+    authenticate_profile,
+    create_profile_as_admin as core_create_profile_as_admin,
     approve_task as core_approve_task,
     get_task as core_get_task,
     plan_task as core_plan_task,
@@ -150,46 +152,108 @@ from agent_core import (
 )
 
 
-@mcp.tool()
-def agent_plan(request: str) -> str:
-    """Create a safe step-by-step task plan. This tool does not execute external actions."""
+def _authenticated_profile(ctx: Context) -> dict | None:
+    """Resolve the profile from this request's verified profile token."""
     try:
-        return json.dumps(core_plan_task(request), ensure_ascii=False)
+        request = ctx.request_context.request
+        token = request.headers.get("X-AETHER-Profile-Token")
+    except (AttributeError, RuntimeError):
+        return None
+
+    if not token:
+        return None
+
+    return authenticate_profile(token)
+
+
+@mcp.tool()
+def agent_plan(request: str, ctx: Context) -> str:
+    """Create a safe step-by-step task plan for the authenticated profile."""
+    profile = _authenticated_profile(ctx)
+    if profile is None:
+        return json.dumps({"error": "Valid profile token required."})
+
+    try:
+        task = core_plan_task(request, user_id=profile["user_id"])
+        return json.dumps(task, ensure_ascii=False)
     except ValueError as exc:
         return json.dumps({"error": str(exc)}, ensure_ascii=False)
 
 
 @mcp.tool()
-def agent_task_status(task_id: str) -> str:
-    """Retrieve a previously created agent task by its ID."""
-    task = core_get_task(task_id)
+def agent_task_status(task_id: str, ctx: Context) -> str:
+    """Retrieve a task belonging only to the authenticated profile."""
+    profile = _authenticated_profile(ctx)
+    if profile is None:
+        return json.dumps({"error": "Valid profile token required."})
+
+    task = core_get_task(task_id, user_id=profile["user_id"])
     if task is None:
         return json.dumps({"error": "Task not found."})
     return json.dumps(task, ensure_ascii=False)
 
 
 @mcp.tool()
-def agent_approve_task(task_id: str) -> str:
-    """Record user approval for a planned side-effecting task; this does not execute it."""
+def agent_approve_task(task_id: str, ctx: Context) -> str:
+    """Approve only a task belonging to the authenticated profile."""
+    profile = _authenticated_profile(ctx)
+    if profile is None:
+        return json.dumps({"error": "Valid profile token required."})
+
     try:
-        return json.dumps(core_approve_task(task_id), ensure_ascii=False)
+        result = core_approve_task(task_id, user_id=profile["user_id"])
+        return json.dumps(result, ensure_ascii=False)
     except ValueError as exc:
         return json.dumps({"error": str(exc)}, ensure_ascii=False)
 
 
 @mcp.tool()
-def remember_fact(content: str, category: str = "general") -> str:
-    """Save a non-secret fact in AETHER AI's local SQLite memory."""
+def remember_fact(content: str, ctx: Context, category: str = "general") -> str:
+    """Save a non-secret fact for the authenticated profile only."""
+    profile = _authenticated_profile(ctx)
+    if profile is None:
+        return json.dumps({"error": "Valid profile token required."})
+
     try:
-        return json.dumps(core_remember(content, category), ensure_ascii=False)
+        result = core_remember(
+            content, category, user_id=profile["user_id"]
+        )
+        return json.dumps(result, ensure_ascii=False)
     except ValueError as exc:
         return json.dumps({"error": str(exc)}, ensure_ascii=False)
 
 
 @mcp.tool()
-def recall_memory(query: str = "", limit: int = 10) -> str:
-    """Search AETHER AI's saved memory. Never stores or returns API credentials."""
-    return json.dumps(core_recall(query, limit), ensure_ascii=False)
+def recall_memory(ctx: Context, query: str = "", limit: int = 10) -> str:
+    """Search memory belonging only to the authenticated profile."""
+    profile = _authenticated_profile(ctx)
+    if profile is None:
+        return json.dumps({"error": "Valid profile token required."})
+
+    results = core_recall(
+        query, limit, user_id=profile["user_id"]
+    )
+    return json.dumps(results, ensure_ascii=False)
+
+
+@mcp.tool()
+def admin_create_profile(display_name: str, ctx: Context) -> str:
+    """Allow authenticated admins to create regular user profiles."""
+    profile = _authenticated_profile(ctx)
+    if profile is None:
+        return json.dumps({"error": "Valid profile token required."})
+
+    if profile.get("role") != "admin":
+        return json.dumps({"error": "Admin privileges are required."})
+
+    try:
+        result = core_create_profile_as_admin(
+            display_name,
+            actor_user_id=profile["user_id"],
+        )
+        return json.dumps(result, ensure_ascii=False)
+    except ValueError as exc:
+        return json.dumps({"error": str(exc)}, ensure_ascii=False)
 
 
 from api_clients import tavily_search
@@ -199,11 +263,11 @@ from gaming_tools import register_gaming_tools
 from intelligence_tools import register_intelligence_tools
 from safety_tools import register_safety_tools
 
-register_social_tools(mcp, _ask_ai_sync, core_get_task, tavily_search)
+register_social_tools(mcp, _ask_ai_sync, core_get_task, tavily_search, _authenticated_profile)
 register_finance_tools(mcp, _ask_ai_sync)
 register_gaming_tools(mcp, _ask_ai_sync)
 register_intelligence_tools(mcp, _ask_ai_sync)
-register_safety_tools(mcp, core_get_task, core_plan_task)
+register_safety_tools(mcp, core_get_task, core_plan_task, _authenticated_profile)
 
 
 app = mcp.streamable_http_app()

@@ -5,6 +5,7 @@ AI provider. Live reads/research and publishing fail closed until official adapt
 """
 import json
 import os
+from mcp.server.fastmcp import Context
 
 SUPPORTED_PLATFORMS = ("instagram", "youtube")
 
@@ -25,7 +26,7 @@ def _draft(ai_generate, instruction):
     return ai_generate(instruction, "auto")
 
 
-def register_social_tools(mcp, ai_generate, get_approved_task=None, search_fn=None):
+def register_social_tools(mcp, ai_generate, get_approved_task=None, search_fn=None, authenticate_request=None):
     """Register all 13 Social Media Manager tools."""
 
     @mcp.tool()
@@ -147,16 +148,19 @@ def register_social_tools(mcp, ai_generate, get_approved_task=None, search_fn=No
 
     @mcp.tool()
     def social_publish_post(platform: str, account_id: str, post_text: str,
-                            approval_id: str, scheduled_time: str = "") -> str:
+                            approval_id: str, ctx: Context, scheduled_time: str = "") -> str:
         """Publish only after exact approval; currently blocked until an official adapter exists."""
         selected = _validate_platform(platform)
         if not selected:
             return _json({"error": "platform must be instagram or youtube"})
         if not all(v.strip() for v in (account_id, post_text, approval_id)):
             return _json({"error": "account_id, post_text and approval_id are required."})
+        profile = authenticate_request(ctx) if authenticate_request else None
+        if profile is None:
+            return _json({"error": "Valid profile token required."})
         if get_approved_task is None:
             return _json({"status": "blocked", "reason": "Approval verifier is not configured."})
-        task = get_approved_task(approval_id)
+        task = get_approved_task(approval_id, user_id=profile["user_id"])
         if not task or task.get("status") != "approved_for_next_step":
             return _json({"status": "blocked", "reason": "A valid approved task is required."})
         return _json({"status": "blocked", "approval_verified": True,

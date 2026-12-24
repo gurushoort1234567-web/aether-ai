@@ -34,16 +34,37 @@ def _now() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
+def _ensure_user_role_column(conn: sqlite3.Connection) -> None:
+    """Add the role column safely to databases created by older versions."""
+    columns = {row["name"] for row in conn.execute("PRAGMA table_info(users)")}
+    if "role" not in columns:
+        conn.execute("ALTER TABLE users ADD COLUMN role TEXT NOT NULL DEFAULT 'user'")
+
+
 @contextmanager
 def _connect(db_path: str | None = None) -> Iterator[sqlite3.Connection]:
-    """Open a database connection and always close it after the operation."""
+    """Open the database and apply safe, idempotent schema migrations."""
     path = db_path or DEFAULT_DB
     if path != ":memory:":
         Path(path).expanduser().resolve().parent.mkdir(parents=True, exist_ok=True)
+
     conn = sqlite3.connect(path, timeout=10)
     conn.row_factory = sqlite3.Row
     try:
         with conn:
+            conn.execute("""
+                CREATE TABLE IF NOT EXISTS users (
+                    user_id TEXT PRIMARY KEY,
+                    display_name TEXT NOT NULL,
+                    user_nickname TEXT NOT NULL DEFAULT '',
+                    ai_nickname TEXT NOT NULL DEFAULT 'AETHER AI',
+                    token_hash TEXT NOT NULL UNIQUE,
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL,
+                    role TEXT NOT NULL DEFAULT 'user'
+                )
+            """)
+            _ensure_user_role_column(conn)
             conn.execute("""
                 CREATE TABLE IF NOT EXISTS tasks (
                     id TEXT PRIMARY KEY,
@@ -52,7 +73,8 @@ def _connect(db_path: str | None = None) -> Iterator[sqlite3.Connection]:
                     requires_approval INTEGER NOT NULL,
                     steps_json TEXT NOT NULL,
                     created_at TEXT NOT NULL,
-                    updated_at TEXT NOT NULL
+                    updated_at TEXT NOT NULL,
+                    user_id TEXT
                 )
             """)
             conn.execute("""
@@ -60,9 +82,30 @@ def _connect(db_path: str | None = None) -> Iterator[sqlite3.Connection]:
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
                     category TEXT NOT NULL,
                     content TEXT NOT NULL,
-                    created_at TEXT NOT NULL
+                    created_at TEXT NOT NULL,
+                    user_id TEXT
                 )
             """)
+
+            # Migrate existing databases without changing legacy ownership.
+            task_columns = {
+                row["name"] for row in conn.execute("PRAGMA table_info(tasks)")
+            }
+            if "user_id" not in task_columns:
+                conn.execute("ALTER TABLE tasks ADD COLUMN user_id TEXT")
+
+            memory_columns = {
+                row["name"] for row in conn.execute("PRAGMA table_info(memories)")
+            }
+            if "user_id" not in memory_columns:
+                conn.execute("ALTER TABLE memories ADD COLUMN user_id TEXT")
+
+            conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_tasks_user_id ON tasks(user_id)"
+            )
+            conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_memories_user_id ON memories(user_id)"
+            )
             yield conn
     finally:
         conn.close()
@@ -78,7 +121,20 @@ def _steps_for(request: str) -> list[str]:
     ]
 
 
-def plan_task(request: str, db_path: str | None = None) -> dict[str, Any]:
+def _require_user(conn: sqlite3.Connection, user_id: str) -> None:
+    """Reject missing or unknown profile identities."""
+    if not isinstance(user_id, str) or not user_id.strip():
+        raise ValueError("An authenticated user profile is required.")
+    row = conn.execute(
+        "SELECT 1 FROM users WHERE user_id = ?", (user_id,)
+    ).fetchone()
+    if row is None:
+        raise ValueError("Authenticated user profile not found.")
+
+
+def plan_task(
+    request: str, db_path: str | None = None, *, user_id: str | None = None
+) -> dict[str, Any]:
     request = " ".join((request or "").split())
     if not request:
         raise ValueError("Please provide a task description.")
@@ -93,53 +149,78 @@ def plan_task(request: str, db_path: str | None = None) -> dict[str, Any]:
     now = _now()
 
     with _connect(db_path) as conn:
+        _require_user(conn, user_id)
         conn.execute(
-            "INSERT INTO tasks VALUES (?, ?, ?, ?, ?, ?, ?)",
+            """INSERT INTO tasks
+               (id, request, status, requires_approval, steps_json,
+                created_at, updated_at, user_id)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
             (task_id, request, status, int(needs_approval),
-             json.dumps(steps), now, now),
+             json.dumps(steps), now, now, user_id),
         )
 
     return {
-        "task_id": task_id,
-        "request": request,
-        "status": status,
-        "requires_approval": needs_approval,
-        "steps": steps,
+        "task_id": task_id, "request": request, "status": status,
+        "requires_approval": needs_approval, "steps": steps,
         "created_at": now,
         "note": "This creates a plan only; it does not execute external actions.",
     }
 
 
-def get_task(task_id: str, db_path: str | None = None) -> dict[str, Any] | None:
-    with _connect(db_path) as conn:
-        row = conn.execute("SELECT * FROM tasks WHERE id = ?", (task_id,)).fetchone()
-    if row is None:
-        return None
+def _task_result(row: sqlite3.Row) -> dict[str, Any]:
     result = dict(row)
     result["requires_approval"] = bool(result["requires_approval"])
     result["steps"] = json.loads(result.pop("steps_json"))
     return result
 
 
-def approve_task(task_id: str, db_path: str | None = None) -> dict[str, Any]:
+def get_task(
+    task_id: str, db_path: str | None = None, *, user_id: str | None = None
+) -> dict[str, Any] | None:
     with _connect(db_path) as conn:
-        row = conn.execute("SELECT * FROM tasks WHERE id = ?", (task_id,)).fetchone()
+        _require_user(conn, user_id)
+        row = conn.execute(
+            "SELECT * FROM tasks WHERE id = ? AND user_id = ?",
+            (task_id, user_id),
+        ).fetchone()
+        return _task_result(row) if row is not None else None
+
+
+def approve_task(
+    task_id: str, db_path: str | None = None, *, user_id: str | None = None
+) -> dict[str, Any]:
+    with _connect(db_path) as conn:
+        _require_user(conn, user_id)
+        row = conn.execute(
+            "SELECT * FROM tasks WHERE id = ? AND user_id = ?",
+            (task_id, user_id),
+        ).fetchone()
         if row is None:
             raise ValueError("Task not found.")
         if row["status"] != "awaiting_approval":
-            raise ValueError(f"Task cannot be approved from status: {row['status']}")
+            raise ValueError(
+                f"Task cannot be approved from status: {row['status']}"
+            )
         now = _now()
         conn.execute(
-            "UPDATE tasks SET status = ?, updated_at = ? WHERE id = ?",
-            ("approved_for_next_step", now, task_id),
+            """UPDATE tasks SET status = ?, updated_at = ?
+               WHERE id = ? AND user_id = ?""",
+            ("approved_for_next_step", now, task_id, user_id),
         )
-    result = get_task(task_id, db_path)
+        updated = conn.execute(
+            "SELECT * FROM tasks WHERE id = ? AND user_id = ?",
+            (task_id, user_id),
+        ).fetchone()
+        result = _task_result(updated)
+
     result["note"] = "Approval recorded only. No external action has been executed."
     return result
 
 
-def remember(content: str, category: str = "general",
-             db_path: str | None = None) -> dict[str, Any]:
+def remember(
+    content: str, category: str = "general", db_path: str | None = None,
+    *, user_id: str | None = None
+) -> dict[str, Any]:
     content = " ".join((content or "").split())
     category = " ".join((category or "general").split())[:80] or "general"
     if not content:
@@ -152,28 +233,272 @@ def remember(content: str, category: str = "general",
         )
 
     with _connect(db_path) as conn:
+        _require_user(conn, user_id)
         cursor = conn.execute(
-            "INSERT INTO memories (category, content, created_at) VALUES (?, ?, ?)",
-            (category, content, _now()),
+            """INSERT INTO memories (category, content, created_at, user_id)
+               VALUES (?, ?, ?, ?)""",
+            (category, content, _now(), user_id),
         )
         memory_id = cursor.lastrowid
+
     return {"memory_id": memory_id, "category": category, "saved": True}
 
 
-def recall(query: str = "", limit: int = 10,
-           db_path: str | None = None) -> list[dict[str, Any]]:
+def recall(
+    query: str = "", limit: int = 10, db_path: str | None = None,
+    *, user_id: str | None = None
+) -> list[dict[str, Any]]:
     query = " ".join((query or "").split())
     limit = max(1, min(int(limit), 25))
     with _connect(db_path) as conn:
+        _require_user(conn, user_id)
         if query:
             rows = conn.execute(
-                "SELECT id, category, content, created_at FROM memories "
-                "WHERE content LIKE ? OR category LIKE ? ORDER BY id DESC LIMIT ?",
-                (f"%{query}%", f"%{query}%", limit),
+                """SELECT id, category, content, created_at FROM memories
+                   WHERE user_id = ? AND (content LIKE ? OR category LIKE ?)
+                   ORDER BY id DESC LIMIT ?""",
+                (user_id, f"%{query}%", f"%{query}%", limit),
             ).fetchall()
         else:
             rows = conn.execute(
-                "SELECT id, category, content, created_at FROM memories "
-                "ORDER BY id DESC LIMIT ?", (limit,),
+                """SELECT id, category, content, created_at FROM memories
+                   WHERE user_id = ? ORDER BY id DESC LIMIT ?""",
+                (user_id, limit),
             ).fetchall()
     return [dict(row) for row in rows]
+
+
+def _ensure_profile_table(conn: sqlite3.Connection) -> None:
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS users (
+            user_id TEXT PRIMARY KEY,
+            display_name TEXT NOT NULL,
+            user_nickname TEXT NOT NULL DEFAULT '',
+            ai_nickname TEXT NOT NULL DEFAULT 'AETHER AI',
+            token_hash TEXT NOT NULL UNIQUE,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL,
+            role TEXT NOT NULL DEFAULT 'user'
+        )
+    """)
+    _ensure_user_role_column(conn)
+
+
+def create_profile(display_name: str,
+                   db_path: str | None = None) -> dict[str, Any]:
+    """Create a user profile and return its one-time access token."""
+    import hashlib
+    import secrets
+
+    display_name = " ".join((display_name or "").split())
+    if not display_name:
+        raise ValueError("Please provide a display name.")
+    if len(display_name) > 80:
+        raise ValueError("Display name must be 80 characters or fewer.")
+
+    user_id = str(uuid.uuid4())
+    access_token = secrets.token_urlsafe(32)
+    token_hash = hashlib.sha256(access_token.encode("utf-8")).hexdigest()
+    now = _now()
+
+    with _connect(db_path) as conn:
+        _ensure_profile_table(conn)
+        conn.execute(
+            """
+            INSERT INTO users (
+                user_id, display_name, user_nickname, ai_nickname,
+                token_hash, created_at, updated_at, role
+            ) VALUES (?, ?, '', 'AETHER AI', ?, ?, ?, 'user')
+            """,
+            (user_id, display_name, token_hash, now, now),
+        )
+
+    return {
+        "user_id": user_id,
+        "display_name": display_name,
+        "access_token": access_token,
+    }
+
+
+def authenticate_profile(access_token: str,
+                         db_path: str | None = None) -> dict[str, Any] | None:
+    """Authenticate a profile token without returning the stored hash."""
+    import hashlib
+
+    if not isinstance(access_token, str) or not access_token:
+        return None
+
+    token_hash = hashlib.sha256(access_token.encode("utf-8")).hexdigest()
+
+    with _connect(db_path) as conn:
+        _ensure_profile_table(conn)
+        row = conn.execute(
+            """
+            SELECT user_id, display_name, user_nickname,
+                   ai_nickname, created_at, updated_at, role
+            FROM users WHERE token_hash = ?
+            """,
+            (token_hash,),
+        ).fetchone()
+
+    return dict(row) if row is not None else None
+
+
+def get_profile(user_id: str,
+                db_path: str | None = None) -> dict[str, Any] | None:
+    """Retrieve profile details by internal user ID."""
+    with _connect(db_path) as conn:
+        _ensure_profile_table(conn)
+        row = conn.execute(
+            """
+            SELECT user_id, display_name, user_nickname,
+                   ai_nickname, created_at, updated_at, role
+            FROM users WHERE user_id = ?
+            """,
+            (user_id,),
+        ).fetchone()
+
+    return dict(row) if row is not None else None
+
+
+def update_profile(user_id: str,
+                   user_nickname: str | None = None,
+                   ai_nickname: str | None = None,
+                   db_path: str | None = None) -> dict[str, Any]:
+    """Update the nicknames belonging to one internal profile."""
+    if user_nickname is None and ai_nickname is None:
+        raise ValueError("Provide at least one nickname to update.")
+
+    updates = {}
+    for field, value in (
+        ("user_nickname", user_nickname),
+        ("ai_nickname", ai_nickname),
+    ):
+        if value is not None:
+            if not isinstance(value, str):
+                raise ValueError("Nicknames must be strings.")
+            value = " ".join(value.split())
+            if len(value) > 40:
+                raise ValueError("Nicknames must be 40 characters or fewer.")
+            updates[field] = value
+
+    with _connect(db_path) as conn:
+        _ensure_profile_table(conn)
+        row = conn.execute(
+            "SELECT user_id FROM users WHERE user_id = ?",
+            (user_id,),
+        ).fetchone()
+        if row is None:
+            raise ValueError("Profile not found.")
+
+        assignments = ", ".join(f"{field} = ?" for field in updates)
+        values = list(updates.values()) + [_now(), user_id]
+        conn.execute(
+            f"UPDATE users SET {assignments}, updated_at = ? WHERE user_id = ?",
+            values,
+        )
+
+    return get_profile(user_id, db_path) or {}
+
+
+def bootstrap_first_admin(
+    display_name: str,
+    bootstrap_secret: str,
+    db_path: str | None = None,
+) -> dict[str, Any]:
+    """Create the first admin using a trusted local bootstrap secret."""
+    import hashlib
+    import secrets
+
+    expected = os.environ.get("AETHER_ADMIN_BOOTSTRAP_SECRET", "")
+    if (
+        not expected
+        or not isinstance(bootstrap_secret, str)
+        or not secrets.compare_digest(expected, bootstrap_secret)
+    ):
+        raise ValueError("Invalid or missing admin bootstrap secret.")
+
+    display_name = " ".join((display_name or "").split())
+    if not display_name or len(display_name) > 80:
+        raise ValueError("Display name must contain 1-80 characters.")
+
+    user_id = str(uuid.uuid4())
+    access_token = secrets.token_urlsafe(32)
+    token_hash = hashlib.sha256(access_token.encode("utf-8")).hexdigest()
+    now = _now()
+
+    with _connect(db_path) as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        _ensure_profile_table(conn)
+
+        existing = conn.execute(
+            "SELECT 1 FROM users WHERE role = 'admin' LIMIT 1"
+        ).fetchone()
+        if existing:
+            raise ValueError("An admin profile already exists.")
+
+        conn.execute(
+            """
+            INSERT INTO users (
+                user_id, display_name, user_nickname, ai_nickname,
+                token_hash, created_at, updated_at, role
+            ) VALUES (?, ?, '', 'AETHER AI', ?, ?, ?, 'admin')
+            """,
+            (user_id, display_name, token_hash, now, now),
+        )
+
+    return {
+        "user_id": user_id,
+        "display_name": display_name,
+        "role": "admin",
+        "access_token": access_token,
+    }
+
+
+def create_profile_as_admin(
+    display_name: str,
+    actor_user_id: str,
+    db_path: str | None = None,
+) -> dict[str, Any]:
+    """Allow an existing admin to provision a regular user profile."""
+    import hashlib
+    import secrets
+
+    display_name = " ".join((display_name or "").split())
+    if not display_name or len(display_name) > 80:
+        raise ValueError("Display name must contain 1-80 characters.")
+    if not isinstance(actor_user_id, str) or not actor_user_id.strip():
+        raise ValueError("An authenticated admin profile is required.")
+
+    user_id = str(uuid.uuid4())
+    access_token = secrets.token_urlsafe(32)
+    token_hash = hashlib.sha256(access_token.encode("utf-8")).hexdigest()
+    now = _now()
+
+    with _connect(db_path) as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        _ensure_profile_table(conn)
+
+        actor = conn.execute(
+            "SELECT role FROM users WHERE user_id = ?",
+            (actor_user_id,),
+        ).fetchone()
+        if actor is None or actor["role"] != "admin":
+            raise ValueError("Admin privileges are required.")
+
+        conn.execute(
+            """
+            INSERT INTO users (
+                user_id, display_name, user_nickname, ai_nickname,
+                token_hash, created_at, updated_at, role
+            ) VALUES (?, ?, '', 'AETHER AI', ?, ?, ?, 'user')
+            """,
+            (user_id, display_name, token_hash, now, now),
+        )
+
+    return {
+        "user_id": user_id,
+        "display_name": display_name,
+        "role": "user",
+        "access_token": access_token,
+    }
