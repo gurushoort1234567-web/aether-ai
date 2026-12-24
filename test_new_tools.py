@@ -32,7 +32,7 @@ class NewToolRegistrationTests(unittest.TestCase):
         register_social_tools(
             self.mcp,
             fake_ai,
-            lambda task_id: {"status": "approved_for_next_step"},
+            lambda task_id, user_id=None: {"status": "approved_for_next_step"},
             authenticate_request=self.authenticate_test_profile,
         )
         register_finance_tools(self.mcp, fake_ai)
@@ -40,7 +40,7 @@ class NewToolRegistrationTests(unittest.TestCase):
         register_intelligence_tools(self.mcp, fake_ai)
         register_safety_tools(
             self.mcp,
-            lambda task_id: {"status": "awaiting_approval"},
+            lambda task_id, user_id=None: {"status": "awaiting_approval"},
             lambda request: {"task_id": "test-task", "status": "planned"},
             self.authenticate_test_profile,
         )
