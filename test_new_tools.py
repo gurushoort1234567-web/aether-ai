@@ -27,9 +27,14 @@ def fake_ai(prompt, provider="auto"):
 class NewToolRegistrationTests(unittest.TestCase):
     def setUp(self):
         self.mcp = FakeMCP()
-        register_social_tools(self.mcp, fake_ai, lambda task_id: {
-            "status": "approved_for_next_step"
-        })
+        self.ctx = object()
+        self.authenticate_test_profile = lambda ctx: {"user_id": "test-user"}
+        register_social_tools(
+            self.mcp,
+            fake_ai,
+            lambda task_id: {"status": "approved_for_next_step"},
+            authenticate_request=self.authenticate_test_profile,
+        )
         register_finance_tools(self.mcp, fake_ai)
         register_gaming_tools(self.mcp, fake_ai)
         register_intelligence_tools(self.mcp, fake_ai)
@@ -37,6 +42,7 @@ class NewToolRegistrationTests(unittest.TestCase):
             self.mcp,
             lambda task_id: {"status": "awaiting_approval"},
             lambda request: {"task_id": "test-task", "status": "planned"},
+            self.authenticate_test_profile,
         )
 
     def test_all_52_new_tools_are_registered_once(self):
@@ -123,6 +129,13 @@ class NewToolRegistrationTests(unittest.TestCase):
         self.assertEqual(set(samples), set(self.mcp.tools))
         for name, kwargs in samples.items():
             with self.subTest(tool=name):
+                if name in {
+                    "social_publish_post",
+                    "request_action_approval",
+                    "get_action_history",
+                    "cancel_pending_task",
+                }:
+                    kwargs["ctx"] = self.ctx
                 result = self.mcp.tools[name](**kwargs)
                 self.assertIsInstance(result, str)
                 self.assertTrue(result.strip())
@@ -137,7 +150,7 @@ class NewToolRegistrationTests(unittest.TestCase):
     def test_social_publishing_never_publishes_without_adapter(self):
         result = json.loads(self.mcp.tools["social_publish_post"](
             platform="instagram", account_id="acct", post_text="draft",
-            approval_id="task-1"))
+            approval_id="task-1", ctx=self.ctx))
         self.assertEqual(result["status"], "blocked")
         self.assertTrue(result["approval_verified"])
         self.assertIn("Nothing was published", result["reason"])
