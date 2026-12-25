@@ -124,7 +124,7 @@ class NewToolRegistrationTests(unittest.TestCase):
         self.assertEqual(reminders_b["reminders"], [])
 
         prefs_a = json.loads(self.mcp.tools["get_user_preferences"](ctx=self.ctx))
-        self.assertEqual(prefs_a["preferences"]["language"], "Punjabi")
+        self.assertEqual(prefs_a["preferences"][0]["value"], "Punjabi")
 
         reminders_a = json.loads(self.mcp.tools["get_reminders"](ctx=self.ctx))
         self.assertEqual(len(reminders_a["reminders"]), 1)
