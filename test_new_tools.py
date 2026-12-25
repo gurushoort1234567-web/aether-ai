@@ -1,6 +1,17 @@
 import json
-from unittest.mock import patch
+import os
+import tempfile
 import unittest
+from types import SimpleNamespace
+from unittest.mock import patch
+
+from agent_core import (
+    create_profile,
+    authenticate_profile,
+    get_task as core_get_task,
+    plan_task as core_plan_task,
+)
+from api_clients import tavily_search
 
 from finance_tools import register_finance_tools
 from gaming_tools import register_gaming_tools
@@ -26,26 +37,98 @@ def fake_ai(prompt, provider="auto"):
 
 class NewToolRegistrationTests(unittest.TestCase):
     def setUp(self):
+        self.temp_dir = tempfile.TemporaryDirectory()
+        self.db_path = os.path.join(self.temp_dir.name, 'test_aether.db')
+        profile = create_profile('Test User', self.db_path)
+        self.ctx = SimpleNamespace(token=profile['access_token'])
+        self.auth_callback = lambda ctx: authenticate_profile(ctx.token, self.db_path)
         self.mcp = FakeMCP()
-        self.ctx = object()
-        self.authenticate_test_profile = lambda ctx: {"user_id": "test-user"}
         register_social_tools(
             self.mcp,
             fake_ai,
-            lambda task_id, user_id=None: {"status": "approved_for_next_step"},
-            authenticate_request=self.authenticate_test_profile,
+            lambda task_id, user_id=None: core_get_task(
+                task_id, self.db_path, user_id=user_id
+            ),
+            tavily_search,
+            self.auth_callback,
         )
         register_finance_tools(self.mcp, fake_ai)
         register_gaming_tools(self.mcp, fake_ai)
-        register_intelligence_tools(self.mcp, fake_ai)
+        register_intelligence_tools(
+            self.mcp, fake_ai, self.auth_callback, db_path=self.db_path
+        )
         register_safety_tools(
             self.mcp,
-            lambda task_id, user_id=None: {"status": "awaiting_approval"},
-            lambda request: {"task_id": "test-task", "status": "planned"},
-            self.authenticate_test_profile,
+            lambda task_id, user_id=None: core_get_task(
+                task_id, self.db_path, user_id=user_id
+            ),
+            lambda request, user_id=None: core_plan_task(
+                request, self.db_path, user_id=user_id
+            ),
+            self.auth_callback,
         )
 
-    def test_all_52_new_tools_are_registered_once(self):
+    def tearDown(self):
+        self.temp_dir.cleanup()
+
+    def test_personal_tools_reject_invalid_authentication(self):
+        invalid_ctx = SimpleNamespace(token="invalid-token")
+
+        calls = [
+            ("set_user_preferences", {"key": "language", "value": "Hindi", "ctx": invalid_ctx}),
+            ("get_user_preferences", {"ctx": invalid_ctx}),
+            ("create_reminder", {"title": "Test", "due_at": "2027-01-01T10:00:00Z", "ctx": invalid_ctx}),
+            ("get_reminders", {"ctx": invalid_ctx}),
+            ("update_reminder", {"reminder_id": "missing", "ctx": invalid_ctx}),
+            ("cancel_reminder", {"reminder_id": "missing", "ctx": invalid_ctx}),
+        ]
+
+        for name, kwargs in calls:
+            with self.subTest(tool=name):
+                result = json.loads(self.mcp.tools[name](**kwargs))
+                self.assertIn("error", result)
+                self.assertIn("Valid profile token required", result["error"])
+
+    def test_personal_tools_reject_missing_context(self):
+        calls = [
+            ("get_user_preferences", {}),
+            ("get_reminders", {}),
+        ]
+
+        for name, kwargs in calls:
+            with self.subTest(tool=name):
+                result = json.loads(self.mcp.tools[name](**kwargs))
+                self.assertIn("error", result)
+
+    def test_preferences_and_reminders_are_profile_isolated(self):
+        profile_b = create_profile("Second User", self.db_path)
+        ctx_b = SimpleNamespace(token=profile_b["access_token"])
+
+        saved = json.loads(self.mcp.tools["set_user_preferences"](
+            key="language", value="Punjabi", ctx=self.ctx
+        ))
+        self.assertEqual(saved["status"], "saved")
+
+        prefs_b = json.loads(self.mcp.tools["get_user_preferences"](ctx=ctx_b))
+        self.assertEqual(prefs_b["preferences"], {})
+
+        created = json.loads(self.mcp.tools["create_reminder"](
+            title="User A reminder",
+            due_at="2027-01-03T10:00:00Z",
+            ctx=self.ctx,
+        ))
+        self.assertIn("reminder_id", created["reminder"])
+
+        reminders_b = json.loads(self.mcp.tools["get_reminders"](ctx=ctx_b))
+        self.assertEqual(reminders_b["reminders"], [])
+
+        prefs_a = json.loads(self.mcp.tools["get_user_preferences"](ctx=self.ctx))
+        self.assertEqual(prefs_a["preferences"]["language"], "Punjabi")
+
+        reminders_a = json.loads(self.mcp.tools["get_reminders"](ctx=self.ctx))
+        self.assertEqual(len(reminders_a["reminders"]), 1)
+
+    def test_all_57_new_tools_are_registered_once(self):
         expected = {
             "social_account_status", "social_get_profile", "social_get_analytics",
             "social_get_comments", "social_reply_suggest", "social_create_post",
@@ -62,15 +145,21 @@ class NewToolRegistrationTests(unittest.TestCase):
             "get_gaming_tournaments", "get_gaming_esports_news", "get_gaming_tips",
             "web_search", "summarize_information", "compare_information", "daily_briefing",
             "set_user_preferences", "get_user_preferences", "create_reminder",
-            "get_reminders", "agent_self_check", "agent_suggest_improvement",
+            "get_reminders", "update_reminder", "cancel_reminder",
+            "get_datetime_context", "get_agent_capabilities", "get_storage_status",
+            "agent_self_check", "agent_suggest_improvement",
             "get_permission_status", "request_action_approval", "get_action_history",
             "cancel_pending_task", "get_system_health",
         }
-        self.assertEqual(len(expected), 52)
-        self.assertEqual(len(self.mcp.tools), 52)
+        self.assertEqual(len(expected), 57)
+        self.assertEqual(len(self.mcp.tools), 57)
         self.assertEqual(set(self.mcp.tools), expected)
 
     def test_every_new_tool_executes_with_a_valid_sample(self):
+        seed = json.loads(self.mcp.tools["create_reminder"](
+            title="Seed reminder", due_at="2027-01-02T10:00:00Z", ctx=self.ctx
+        ))
+        seed_id = seed["reminder"]["reminder_id"]
         samples = {
             "social_account_status": {"platform": "all"},
             "social_get_profile": {"platform": "instagram"},
@@ -114,10 +203,15 @@ class NewToolRegistrationTests(unittest.TestCase):
             "summarize_information": {"text": "AETHER AI project notes"},
             "compare_information": {"item_a": "Option A", "item_b": "Option B"},
             "daily_briefing": {},
-            "set_user_preferences": {"key": "language", "value": "Punjabi"},
-            "get_user_preferences": {},
-            "create_reminder": {"title": "Review project", "due_at": "2027-01-01T10:00:00Z"},
-            "get_reminders": {},
+            "set_user_preferences": {"key": "language", "value": "Punjabi", "ctx": self.ctx},
+            "get_user_preferences": {"ctx": self.ctx},
+            "create_reminder": {"title": "Review project", "due_at": "2027-01-01T10:00:00Z", "ctx": self.ctx},
+            "get_reminders": {"ctx": self.ctx},
+            "update_reminder": {"reminder_id": seed_id, "ctx": self.ctx, "title": "Updated seed"},
+            "cancel_reminder": {"reminder_id": seed_id, "ctx": self.ctx},
+            "get_datetime_context": {},
+            "get_agent_capabilities": {},
+            "get_storage_status": {},
             "agent_self_check": {},
             "agent_suggest_improvement": {},
             "get_permission_status": {},
@@ -175,9 +269,9 @@ class NewToolRegistrationTests(unittest.TestCase):
 
     def test_reminders_are_not_reported_as_scheduled(self):
         result = json.loads(self.mcp.tools["create_reminder"](
-            title="Test reminder", due_at="2027-01-01T10:00:00Z"))
+            title="Test reminder", due_at="2027-01-01T10:00:00Z", ctx=self.ctx))
         self.assertEqual(result["reminder"]["status"], "recorded_not_scheduled")
-        self.assertIn("will not alert", result["warning"])
+        self.assertIn("no notification has been scheduled", result["warning"].lower())
 
 
 if __name__ == "__main__":

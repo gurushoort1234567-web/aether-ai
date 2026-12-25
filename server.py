@@ -266,7 +266,7 @@ from safety_tools import register_safety_tools
 register_social_tools(mcp, _ask_ai_sync, core_get_task, tavily_search, _authenticated_profile)
 register_finance_tools(mcp, _ask_ai_sync)
 register_gaming_tools(mcp, _ask_ai_sync)
-register_intelligence_tools(mcp, _ask_ai_sync)
+register_intelligence_tools(mcp, _ask_ai_sync, _authenticated_profile)
 register_safety_tools(mcp, core_get_task, core_plan_task, _authenticated_profile)
 
 

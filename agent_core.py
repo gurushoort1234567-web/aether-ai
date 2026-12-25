@@ -65,6 +65,7 @@ def _connect(db_path: str | None = None) -> Iterator[sqlite3.Connection]:
                 )
             """)
             _ensure_user_role_column(conn)
+
             conn.execute("""
                 CREATE TABLE IF NOT EXISTS tasks (
                     id TEXT PRIMARY KEY,
@@ -77,6 +78,7 @@ def _connect(db_path: str | None = None) -> Iterator[sqlite3.Connection]:
                     user_id TEXT
                 )
             """)
+
             conn.execute("""
                 CREATE TABLE IF NOT EXISTS memories (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -86,6 +88,38 @@ def _connect(db_path: str | None = None) -> Iterator[sqlite3.Connection]:
                     user_id TEXT
                 )
             """)
+
+            conn.execute("""
+                CREATE TABLE IF NOT EXISTS user_preferences (
+                    user_id TEXT NOT NULL,
+                    key TEXT NOT NULL,
+                    value TEXT NOT NULL,
+                    updated_at TEXT NOT NULL,
+                    PRIMARY KEY (user_id, key),
+                    FOREIGN KEY (user_id) REFERENCES users(user_id)
+                )
+            """)
+
+            conn.execute("""
+                CREATE TABLE IF NOT EXISTS reminders (
+                    id TEXT PRIMARY KEY,
+                    user_id TEXT NOT NULL,
+                    title TEXT NOT NULL,
+                    due_at TEXT NOT NULL,
+                    note TEXT NOT NULL DEFAULT '',
+                    status TEXT NOT NULL DEFAULT 'recorded_not_scheduled',
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL,
+                    FOREIGN KEY (user_id) REFERENCES users(user_id)
+                )
+            """)
+
+            conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_preferences_user_id ON user_preferences(user_id)"
+            )
+            conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_reminders_user_id ON reminders(user_id)"
+            )
 
             # Migrate existing databases without changing legacy ownership.
             task_columns = {
@@ -106,6 +140,7 @@ def _connect(db_path: str | None = None) -> Iterator[sqlite3.Connection]:
             conn.execute(
                 "CREATE INDEX IF NOT EXISTS idx_memories_user_id ON memories(user_id)"
             )
+
             yield conn
     finally:
         conn.close()
@@ -267,6 +302,185 @@ def recall(
             ).fetchall()
     return [dict(row) for row in rows]
 
+
+
+
+def set_preference(
+    key: str, value: str, db_path: str | None = None, *,
+    user_id: str | None = None
+) -> dict[str, Any]:
+    if not isinstance(key, str):
+        raise ValueError("Preference key must be text.")
+    key = " ".join(key.split()).lower()
+    if not key or len(key) > 80:
+        raise ValueError("Preference key must contain 1-80 characters.")
+    if any(term in key for term in ("password", "token", "secret", "api_key", "credential")):
+        raise ValueError("Secret information cannot be stored as a preference.")
+    if not isinstance(value, str) or not value.strip() or len(value) > 2000:
+        raise ValueError("Preference value must contain 1-2,000 characters.")
+    if SECRET_PATTERN.search(value):
+        raise ValueError("Secret information cannot be stored as a preference.")
+
+    now = _now()
+    with _connect(db_path) as conn:
+        _require_user(conn, user_id)
+        conn.execute(
+            """INSERT INTO user_preferences (user_id, key, value, updated_at)
+               VALUES (?, ?, ?, ?)
+               ON CONFLICT(user_id, key) DO UPDATE SET
+               value = excluded.value, updated_at = excluded.updated_at""",
+            (user_id, key, value.strip(), now),
+        )
+    return {"key": key, "saved": True, "updated_at": now}
+
+
+def get_preferences(
+    key: str = "", db_path: str | None = None, *,
+    user_id: str | None = None
+) -> list[dict[str, Any]]:
+    if not isinstance(key, str):
+        raise ValueError("Preference key must be text.")
+    key = " ".join(key.split()).lower()
+    with _connect(db_path) as conn:
+        _require_user(conn, user_id)
+        if key:
+            rows = conn.execute(
+                """SELECT key, value, updated_at FROM user_preferences
+                   WHERE user_id = ? AND key = ? ORDER BY key""",
+                (user_id, key),
+            ).fetchall()
+        else:
+            rows = conn.execute(
+                """SELECT key, value, updated_at FROM user_preferences
+                   WHERE user_id = ? ORDER BY key""",
+                (user_id,),
+            ).fetchall()
+    return [dict(row) for row in rows]
+
+
+def _validate_reminder_datetime(due_at: str) -> str:
+    if not isinstance(due_at, str) or len(due_at) > 100:
+        raise ValueError("Provide a valid timezone-aware ISO 8601 date and time.")
+    try:
+        parsed = datetime.fromisoformat(due_at.replace("Z", "+00:00"))
+    except ValueError:
+        raise ValueError("Provide a valid timezone-aware ISO 8601 date and time.") from None
+    if parsed.tzinfo is None or parsed.utcoffset() is None:
+        raise ValueError("Reminder date and time must include a timezone.")
+    return parsed.isoformat()
+
+
+def create_reminder(
+    title: str, due_at: str, note: str = "",
+    db_path: str | None = None, *, user_id: str | None = None
+) -> dict[str, Any]:
+    if not isinstance(title, str) or not isinstance(note, str):
+        raise ValueError("Reminder title and note must be text.")
+    title = " ".join(title.split())
+    note = " ".join(note.split())
+    if not title or len(title) > 160:
+        raise ValueError("Reminder title must contain 1-160 characters.")
+    if len(note) > 1000:
+        raise ValueError("Reminder note must be 1,000 characters or fewer.")
+    due_at = _validate_reminder_datetime(due_at)
+    reminder_id = str(uuid.uuid4())
+    now = _now()
+
+    with _connect(db_path) as conn:
+        _require_user(conn, user_id)
+        conn.execute(
+            """INSERT INTO reminders
+               (id, user_id, title, due_at, note, status, created_at, updated_at)
+               VALUES (?, ?, ?, ?, ?, 'recorded_not_scheduled', ?, ?)""",
+            (reminder_id, user_id, title, due_at, note, now, now),
+        )
+    return {
+        "reminder_id": reminder_id,
+        "title": title,
+        "due_at": due_at,
+        "status": "recorded_not_scheduled",
+        "note": "Recorded only. No notification has been scheduled.",
+    }
+
+
+def get_reminders(
+    limit: int = 25, db_path: str | None = None, *,
+    user_id: str | None = None
+) -> list[dict[str, Any]]:
+    try:
+        limit = max(1, min(int(limit), 100))
+    except (TypeError, ValueError, OverflowError):
+        raise ValueError("Reminder limit must be a valid integer.") from None
+    with _connect(db_path) as conn:
+        _require_user(conn, user_id)
+        rows = conn.execute(
+            """SELECT id, title, due_at, note, status, created_at, updated_at
+               FROM reminders WHERE user_id = ?
+               ORDER BY created_at DESC LIMIT ?""",
+            (user_id, limit),
+        ).fetchall()
+    return [dict(row) for row in rows]
+
+
+def update_reminder(
+    reminder_id: str, title: str | None = None,
+    due_at: str | None = None, note: str | None = None,
+    db_path: str | None = None, *, user_id: str | None = None
+) -> dict[str, Any]:
+    if not isinstance(reminder_id, str) or not reminder_id.strip():
+        raise ValueError("A valid reminder ID is required.")
+    changes = {}
+    if title is not None:
+        if not isinstance(title, str):
+            raise ValueError("Reminder title must be text.")
+        title = " ".join(title.split())
+        if not title or len(title) > 160:
+            raise ValueError("Reminder title must contain 1-160 characters.")
+        changes["title"] = title
+    if due_at is not None:
+        changes["due_at"] = _validate_reminder_datetime(due_at)
+    if note is not None:
+        if not isinstance(note, str):
+            raise ValueError("Reminder note must be text.")
+        note = " ".join(note.split())
+        if len(note) > 1000:
+            raise ValueError("Reminder note must be 1,000 characters or fewer.")
+        changes["note"] = note
+    if not changes:
+        raise ValueError("Provide at least one reminder field to update.")
+
+    changes["updated_at"] = _now()
+    with _connect(db_path) as conn:
+        _require_user(conn, user_id)
+        assignments = ", ".join(f"{field} = ?" for field in changes)
+        cursor = conn.execute(
+            f"UPDATE reminders SET {assignments} WHERE id = ? AND user_id = ? AND status != 'cancelled'",
+            (*changes.values(), reminder_id, user_id),
+        )
+        if cursor.rowcount == 0:
+            return {"updated": False, "reason": "Reminder not found or already cancelled."}
+    return {"updated": True, "reminder_id": reminder_id}
+
+
+def cancel_reminder(
+    reminder_id: str, db_path: str | None = None, *,
+    user_id: str | None = None
+) -> dict[str, Any]:
+    if not isinstance(reminder_id, str) or not reminder_id.strip():
+        raise ValueError("A valid reminder ID is required.")
+    now = _now()
+    with _connect(db_path) as conn:
+        _require_user(conn, user_id)
+        cursor = conn.execute(
+            """UPDATE reminders SET status = 'cancelled', updated_at = ?
+               WHERE id = ? AND user_id = ? AND status != 'cancelled'""",
+            (now, reminder_id, user_id),
+        )
+    return {
+        "cancelled": cursor.rowcount == 1,
+        "reminder_id": reminder_id,
+        "note": "Record retained in history; no scheduled notification was cancelled.",
+    }
 
 def _ensure_profile_table(conn: sqlite3.Connection) -> None:
     conn.execute("""
