@@ -10,6 +10,7 @@ from agent_core import (
     authenticate_profile,
     get_task as core_get_task,
     plan_task as core_plan_task,
+    approve_task as core_approve_task,
 )
 from api_clients import tavily_search
 
@@ -91,8 +92,8 @@ class NewToolRegistrationTests(unittest.TestCase):
 
     def test_personal_tools_reject_missing_context(self):
         calls = [
-            ("get_user_preferences", {}),
-            ("get_reminders", {}),
+            ("get_user_preferences", {"ctx": None}),
+            ("get_reminders", {"ctx": None}),
         ]
 
         for name, kwargs in calls:
@@ -110,7 +111,7 @@ class NewToolRegistrationTests(unittest.TestCase):
         self.assertEqual(saved["status"], "saved")
 
         prefs_b = json.loads(self.mcp.tools["get_user_preferences"](ctx=ctx_b))
-        self.assertEqual(prefs_b["preferences"], {})
+        self.assertEqual(prefs_b["preferences"], [])
 
         created = json.loads(self.mcp.tools["create_reminder"](
             title="User A reminder",
@@ -242,9 +243,20 @@ class NewToolRegistrationTests(unittest.TestCase):
         self.assertIn("error", result)
 
     def test_social_publishing_never_publishes_without_adapter(self):
+        profile = self.auth_callback(self.ctx)
+        task = core_plan_task(
+            "Publish an Instagram post",
+            self.db_path,
+            user_id=profile["user_id"],
+        )
+        core_approve_task(
+            task["task_id"],
+            self.db_path,
+            user_id=profile["user_id"],
+        )
         result = json.loads(self.mcp.tools["social_publish_post"](
             platform="instagram", account_id="acct", post_text="draft",
-            approval_id="task-1", ctx=self.ctx))
+            approval_id=task["task_id"], ctx=self.ctx))
         self.assertEqual(result["status"], "blocked")
         self.assertTrue(result["approval_verified"])
         self.assertIn("Nothing was published", result["reason"])
