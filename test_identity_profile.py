@@ -1,0 +1,108 @@
+import sqlite3
+import tempfile
+import unittest
+from pathlib import Path
+
+from agent_core import (
+    create_profile,
+    authenticate_profile,
+    get_profile,
+    update_profile,
+)
+
+
+class IdentityProfileTests(unittest.TestCase):
+    def setUp(self):
+        self.temp_dir = tempfile.TemporaryDirectory()
+        self.db = str(Path(self.temp_dir.name) / "profiles.sqlite3")
+
+    def tearDown(self):
+        self.temp_dir.cleanup()
+
+    def test_create_profile_and_authenticate(self):
+        created = create_profile("Gurjeet", self.db)
+
+        self.assertTrue(created["user_id"])
+        self.assertTrue(created["access_token"])
+        self.assertNotIn("access_token", authenticate_profile(
+            created["access_token"], self.db
+        ) or {})
+
+    def test_each_profile_has_separate_identity(self):
+        first = create_profile("User One", self.db)
+        second = create_profile("User Two", self.db)
+
+        self.assertNotEqual(first["user_id"], second["user_id"])
+        self.assertNotEqual(first["access_token"], second["access_token"])
+
+        first_profile = authenticate_profile(first["access_token"], self.db)
+        second_profile = authenticate_profile(second["access_token"], self.db)
+
+        self.assertEqual(first_profile["user_id"], first["user_id"])
+        self.assertEqual(second_profile["user_id"], second["user_id"])
+
+    def test_raw_access_token_is_not_stored(self):
+        created = create_profile("Gurjeet", self.db)
+
+        with sqlite3.connect(self.db) as conn:
+            rows = conn.execute(
+                "SELECT * FROM users"
+            ).fetchall()
+
+        stored_text = repr(rows)
+        self.assertNotIn(created["access_token"], stored_text)
+
+    def test_profile_nicknames_are_independent(self):
+        first = create_profile("User One", self.db)
+        second = create_profile("User Two", self.db)
+
+        update_profile(
+            first["user_id"],
+            user_nickname="Captain",
+            ai_nickname="Aether",
+            db_path=self.db,
+        )
+        update_profile(
+            second["user_id"],
+            user_nickname="Player",
+            ai_nickname="Nova",
+            db_path=self.db,
+        )
+
+        first_profile = get_profile(first["user_id"], self.db)
+        second_profile = get_profile(second["user_id"], self.db)
+
+        self.assertEqual(first_profile["user_nickname"], "Captain")
+        self.assertEqual(first_profile["ai_nickname"], "Aether")
+        self.assertEqual(second_profile["user_nickname"], "Player")
+        self.assertEqual(second_profile["ai_nickname"], "Nova")
+
+    def test_nickname_rejects_non_string_values(self):
+        profile = create_profile("Type Test", self.db)
+        for invalid in (123, ["Captain"], {"name": "Captain"}):
+            with self.subTest(value=invalid):
+                with self.assertRaisesRegex(ValueError, "Nicknames must be strings"):
+                    update_profile(profile["user_id"], user_nickname=invalid, db_path=self.db)
+
+    def test_nickname_rejects_more_than_40_characters(self):
+        profile = create_profile("Length Test", self.db)
+        with self.assertRaisesRegex(ValueError, "40 characters or fewer"):
+            update_profile(profile["user_id"], user_nickname="A" * 41, db_path=self.db)
+
+    def test_nickname_accepts_exactly_40_characters(self):
+        profile = create_profile("Length Test", self.db)
+        nickname = "A" * 40
+        result = update_profile(profile["user_id"], user_nickname=nickname, db_path=self.db)
+        self.assertEqual(result["user_nickname"], nickname)
+
+    def test_nickname_trims_extra_whitespace(self):
+        profile = create_profile("Whitespace Test", self.db)
+        result = update_profile(profile["user_id"], user_nickname="  Captain   Nova  ", db_path=self.db)
+        self.assertEqual(result["user_nickname"], "Captain Nova")
+
+    def test_invalid_token_is_rejected(self):
+        self.assertIsNone(authenticate_profile("invalid-token", self.db))
+
+
+if __name__ == "__main__":
+    unittest.main()

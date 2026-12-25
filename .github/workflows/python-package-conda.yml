@@ -2,9 +2,10 @@ name: Python Package
 
 on:
   push:
-    branches: [main]
+    branches: [main, feature/aether-ai-52-tools]
   pull_request:
     branches: [main]
+  workflow_dispatch:
 
 jobs:
   build-linux:
@@ -14,10 +15,10 @@ jobs:
       - name: Check out repository
         uses: actions/checkout@v4
 
-      - name: Set up Python 3.10
+      - name: Set up Python 3.13
         uses: actions/setup-python@v5
         with:
-          python-version: "3.10"
+          python-version: "3.13"
           cache: "pip"
           cache-dependency-path: requirements.txt
 
@@ -27,12 +28,13 @@ jobs:
           python -m pip install -r requirements.txt
           python -m pip install flake8
 
+      - name: Run unit tests
+        run: python -m unittest -v
+
       - name: Check Python syntax
         run: python -m compileall -q .
 
       - name: Lint with flake8
         run: |
-          # Fail on syntax errors and undefined names.
           python -m flake8 . --count --select=E9,F63,F7,F82 --show-source --statistics
-          # Report style issues as warnings without failing the build.
           python -m flake8 . --count --exit-zero --max-complexity=10 --max-line-length=127 --statistics
