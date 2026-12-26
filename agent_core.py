@@ -190,6 +190,10 @@ def plan_task(
         raise ValueError("Please provide a task description.")
     if len(request) > 4000:
         raise ValueError("Task description must be 4,000 characters or fewer.")
+    if SECRET_PATTERN.search(request):
+        raise ValueError(
+            "For safety, do not store passwords, API keys, or access tokens in task descriptions."
+        )
 
     lowered = request.lower()
     needs_approval = any(term in lowered for term in APPROVAL_TERMS)
