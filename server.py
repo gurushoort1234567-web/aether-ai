@@ -143,6 +143,7 @@ async def ask_ai(prompt: str, provider: str = "auto") -> str:
 
 from agent_core import (
     authenticate_profile,
+    bootstrap_first_admin as core_bootstrap_first_admin,
     cancel_task as core_cancel_task,
     get_task_history as core_get_task_history,
     create_profile_as_admin as core_create_profile_as_admin,
@@ -236,6 +237,32 @@ def recall_memory(ctx: Context, query: str = "", limit: int = 10) -> str:
         query, limit, user_id=profile["user_id"]
     )
     return json.dumps(results, ensure_ascii=False)
+
+
+@mcp.tool()
+def admin_bootstrap_first_admin(display_name: str, ctx: Context) -> str:
+    """Create the first admin once, using the one-time secret from a protected request header.
+
+    The bootstrap secret is deliberately not a tool argument, so it is not exposed
+    in the MCP tool input schema or ordinary tool-call arguments.
+    """
+    try:
+        request = ctx.request_context.request
+        bootstrap_secret = request.headers.get("X-AETHER-Admin-Bootstrap-Secret")
+    except (AttributeError, RuntimeError):
+        bootstrap_secret = None
+
+    if not bootstrap_secret:
+        return json.dumps({"error": "Admin bootstrap header required."})
+
+    try:
+        result = core_bootstrap_first_admin(
+            display_name,
+            bootstrap_secret,
+        )
+        return json.dumps(result, ensure_ascii=False)
+    except ValueError as exc:
+        return json.dumps({"error": str(exc)}, ensure_ascii=False)
 
 
 @mcp.tool()
