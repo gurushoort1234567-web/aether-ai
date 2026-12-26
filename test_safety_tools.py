@@ -93,6 +93,17 @@ class SafetyControlTests(unittest.TestCase):
             "awaiting_approval",
         )
 
+    def test_approval_request_rejects_secret_material_before_persisting(self):
+        result = self.call_json(
+            "request_action_approval",
+            action_description="Publish a post with api_key=do-not-store-this",
+            ctx=self.ctx_a,
+        )
+        self.assertIn("error", result)
+        self.assertIn("do not store", result["error"].lower())
+        history = self.call_json("get_action_history", ctx=self.ctx_a)
+        self.assertEqual(history["events"], [])
+
     def test_history_records_creation_approval_and_cancellation(self):
         task = plan_task("Publish a draft", self.db,
                          user_id=self.profile_a["user_id"])
