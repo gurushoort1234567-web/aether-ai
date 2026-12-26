@@ -11,6 +11,8 @@ from agent_core import (
     get_task as core_get_task,
     plan_task as core_plan_task,
     approve_task as core_approve_task,
+    cancel_task as core_cancel_task,
+    get_task_history as core_get_task_history,
 )
 from api_clients import tavily_search
 
@@ -67,6 +69,12 @@ class NewToolRegistrationTests(unittest.TestCase):
                 request, self.db_path, user_id=user_id
             ),
             self.auth_callback,
+            lambda limit, user_id=None: core_get_task_history(
+                limit, self.db_path, user_id=user_id
+            ),
+            lambda task_id, user_id=None: core_cancel_task(
+                task_id, self.db_path, user_id=user_id
+            ),
         )
 
     def tearDown(self):
