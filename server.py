@@ -408,7 +408,9 @@ from finance_tools import register_finance_tools
 from gaming_tools import register_gaming_tools
 from intelligence_tools import register_intelligence_tools
 from safety_tools import register_safety_tools
+from postgres_diagnostics import register_postgres_diagnostics
 
+register_postgres_diagnostics(mcp, _authenticated_profile)
 register_social_tools(mcp, _ask_ai_sync, core_get_task, tavily_search, _authenticated_profile)
 register_finance_tools(mcp, _ask_ai_sync)
 register_gaming_tools(mcp, _ask_ai_sync)
