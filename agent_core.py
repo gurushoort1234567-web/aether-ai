@@ -9,6 +9,7 @@ import json
 import os
 import re
 import sqlite3
+import threading
 import uuid
 from contextlib import contextmanager
 from datetime import datetime, timezone
@@ -16,6 +17,9 @@ from pathlib import Path
 from typing import Any, Iterator
 
 DEFAULT_DB = os.environ.get("AETHER_DB_PATH", "aether_ai.db")
+
+_POSTGRES_SCHEMA_READY = False
+_POSTGRES_SCHEMA_LOCK = threading.Lock()
 
 APPROVAL_TERMS = (
     "trade", "buy", "sell", "transfer", "payment", "pay ", "purchase",
@@ -157,9 +161,16 @@ def _connect(db_path: str | None = None) -> Iterator[Any]:
             application_name="aether-ai",
         )
         conn = _PostgresConnection(raw_conn)
+        global _POSTGRES_SCHEMA_READY
         try:
+            if not _POSTGRES_SCHEMA_READY:
+                with _POSTGRES_SCHEMA_LOCK:
+                    if not _POSTGRES_SCHEMA_READY:
+                        with raw_conn:
+                            conn.execute("SELECT pg_advisory_xact_lock(731942610284)")
+                            _ensure_postgres_schema(conn)
+                        _POSTGRES_SCHEMA_READY = True
             with raw_conn:
-                _ensure_postgres_schema(conn)
                 yield conn
         finally:
             raw_conn.close()
