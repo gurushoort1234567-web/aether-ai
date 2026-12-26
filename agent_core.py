@@ -80,6 +80,21 @@ def _connect(db_path: str | None = None) -> Iterator[sqlite3.Connection]:
             """)
 
             conn.execute("""
+                CREATE TABLE IF NOT EXISTS task_events (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    task_id TEXT NOT NULL,
+                    user_id TEXT NOT NULL,
+                    event_type TEXT NOT NULL,
+                    details_json TEXT NOT NULL DEFAULT '{}',
+                    created_at TEXT NOT NULL,
+                    FOREIGN KEY (user_id) REFERENCES users(user_id)
+                )
+            """)
+            conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_task_events_user_created ON task_events(user_id, id DESC)"
+            )
+
+            conn.execute("""
                 CREATE TABLE IF NOT EXISTS memories (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
                     category TEXT NOT NULL,
@@ -193,6 +208,16 @@ def plan_task(
             (task_id, request, status, int(needs_approval),
              json.dumps(steps), now, now, user_id),
         )
+        conn.execute(
+            """INSERT INTO task_events
+               (task_id, user_id, event_type, details_json, created_at)
+               VALUES (?, ?, 'task_created', ?, ?)""",
+            (task_id, user_id, json.dumps({
+                "status": status,
+                "requires_approval": needs_approval,
+                "request": request,
+            }), now),
+        )
 
     return {
         "task_id": task_id, "request": request, "status": status,
@@ -247,9 +272,89 @@ def approve_task(
             (task_id, user_id),
         ).fetchone()
         result = _task_result(updated)
+        conn.execute(
+            """INSERT INTO task_events
+               (task_id, user_id, event_type, details_json, created_at)
+               VALUES (?, ?, 'approval_recorded', ?, ?)""",
+            (task_id, user_id, json.dumps({
+                "status": "approved_for_next_step",
+                "external_action_executed": False,
+            }), now),
+        )
 
     result["note"] = "Approval recorded only. No external action has been executed."
     return result
+
+
+def cancel_task(
+    task_id: str, db_path: str | None = None, *, user_id: str | None = None
+) -> dict[str, Any]:
+    if not isinstance(task_id, str) or not task_id.strip():
+        raise ValueError("A valid task ID is required.")
+    with _connect(db_path) as conn:
+        _require_user(conn, user_id)
+        row = conn.execute(
+            "SELECT * FROM tasks WHERE id = ? AND user_id = ?",
+            (task_id, user_id),
+        ).fetchone()
+        if row is None:
+            return {"cancelled": False, "status": "not_found", "task_id": task_id}
+        if row["status"] not in {"planned", "awaiting_approval"}:
+            return {
+                "cancelled": False,
+                "status": "not_cancellable",
+                "task_id": task_id,
+                "current_task_status": row["status"],
+                "reason": "Only planned or awaiting-approval tasks can be cancelled.",
+            }
+        now = _now()
+        conn.execute(
+            """UPDATE tasks SET status = 'cancelled', updated_at = ?
+               WHERE id = ? AND user_id = ?""",
+            (now, task_id, user_id),
+        )
+        conn.execute(
+            """INSERT INTO task_events
+               (task_id, user_id, event_type, details_json, created_at)
+               VALUES (?, ?, 'task_cancelled', ?, ?)""",
+            (task_id, user_id, json.dumps({
+                "previous_status": row["status"],
+                "status": "cancelled",
+                "external_action_executed": False,
+            }), now),
+        )
+    return {
+        "cancelled": True,
+        "status": "cancelled",
+        "task_id": task_id,
+        "note": "Task cancelled. No external action was executed.",
+    }
+
+
+def get_task_history(
+    limit: int = 20, db_path: str | None = None, *, user_id: str | None = None
+) -> list[dict[str, Any]]:
+    if isinstance(limit, bool) or not isinstance(limit, int):
+        raise ValueError("History limit must be an integer.")
+    limit = max(1, min(limit, 100))
+    with _connect(db_path) as conn:
+        _require_user(conn, user_id)
+        rows = conn.execute(
+            """SELECT id, task_id, event_type, details_json, created_at
+               FROM task_events WHERE user_id = ?
+               ORDER BY id DESC LIMIT ?""",
+            (user_id, limit),
+        ).fetchall()
+    return [
+        {
+            "event_id": row["id"],
+            "task_id": row["task_id"],
+            "event_type": row["event_type"],
+            "details": json.loads(row["details_json"]),
+            "created_at": row["created_at"],
+        }
+        for row in rows
+    ]
 
 
 def remember(
