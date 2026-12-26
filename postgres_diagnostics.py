@@ -3,6 +3,8 @@
 import json
 import os
 
+from mcp.server.fastmcp import Context
+
 
 REQUIRED_TABLES = {
     "users",
@@ -16,7 +18,7 @@ REQUIRED_TABLES = {
 
 def register_postgres_diagnostics(mcp, authenticate_profile):
     @mcp.tool()
-    def diagnose_postgres_connection(ctx) -> str:
+    def diagnose_postgres_connection(ctx: Context) -> str:
         """Verify the configured PostgreSQL connection and AETHER tables.
 
         Admin-only and strictly read-only. Never returns the connection URL,
