@@ -143,6 +143,8 @@ async def ask_ai(prompt: str, provider: str = "auto") -> str:
 
 from agent_core import (
     authenticate_profile,
+    cancel_task as core_cancel_task,
+    get_task_history as core_get_task_history,
     create_profile_as_admin as core_create_profile_as_admin,
     approve_task as core_approve_task,
     get_task as core_get_task,
@@ -267,7 +269,10 @@ register_social_tools(mcp, _ask_ai_sync, core_get_task, tavily_search, _authenti
 register_finance_tools(mcp, _ask_ai_sync)
 register_gaming_tools(mcp, _ask_ai_sync)
 register_intelligence_tools(mcp, _ask_ai_sync, _authenticated_profile)
-register_safety_tools(mcp, core_get_task, core_plan_task, _authenticated_profile)
+register_safety_tools(
+    mcp, core_get_task, core_plan_task, _authenticated_profile,
+    core_get_task_history, core_cancel_task,
+)
 
 
 app = mcp.streamable_http_app()
