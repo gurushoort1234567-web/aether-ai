@@ -1,8 +1,12 @@
 import asyncio
+import hashlib
 import json
 import os
 import secrets
+import sqlite3
 from datetime import datetime, timezone
+from pathlib import Path
+from urllib.parse import quote
 from mcp.server.transport_security import TransportSecuritySettings
 from mcp.server.fastmcp import FastMCP, Context
 from starlette.responses import JSONResponse
@@ -142,6 +146,7 @@ async def ask_ai(prompt: str, provider: str = "auto") -> str:
 
 
 from agent_core import (
+    DEFAULT_DB,
     authenticate_profile,
     bootstrap_first_admin as core_bootstrap_first_admin,
     cancel_task as core_cancel_task,
@@ -167,6 +172,72 @@ def _authenticated_profile(ctx: Context) -> dict | None:
         return None
 
     return authenticate_profile(token)
+
+
+@mcp.tool()
+def diagnose_profile_store(ctx: Context) -> str:
+    """Read-only diagnostic for profile database and request-token matching.
+
+    Never returns raw tokens, token hashes, user IDs, or profile names.
+    """
+    try:
+        request = ctx.request_context.request
+        token = request.headers.get("X-AETHER-Profile-Token")
+    except (AttributeError, RuntimeError):
+        token = None
+
+    db_path = Path(DEFAULT_DB).expanduser().resolve()
+    result = {
+        "database_path": str(db_path),
+        "database_exists": db_path.is_file(),
+        "profile_token_header_present": bool(token),
+        "users_table_exists": False,
+        "profile_count": None,
+        "token_record_found": False,
+        "matched_role": None,
+        "diagnostic_status": "unknown",
+    }
+
+    if not db_path.is_file():
+        result["diagnostic_status"] = "database_file_missing"
+        return json.dumps(result, ensure_ascii=False)
+
+    try:
+        uri = f"file:{quote(str(db_path))}?mode=ro"
+        with sqlite3.connect(uri, uri=True, timeout=5) as conn:
+            table = conn.execute(
+                "SELECT name FROM sqlite_master "
+                "WHERE type='table' AND name='users'"
+            ).fetchone()
+
+            if not table:
+                result["diagnostic_status"] = "users_table_missing"
+                return json.dumps(result, ensure_ascii=False)
+
+            result["users_table_exists"] = True
+            result["profile_count"] = conn.execute(
+                "SELECT COUNT(*) FROM users"
+            ).fetchone()[0]
+
+            if token:
+                token_hash = hashlib.sha256(
+                    token.encode("utf-8")
+                ).hexdigest()
+                row = conn.execute(
+                    "SELECT role FROM users WHERE token_hash = ?",
+                    (token_hash,),
+                ).fetchone()
+                if row:
+                    result["token_record_found"] = True
+                    result["matched_role"] = row[0]
+
+            result["diagnostic_status"] = "check_complete"
+    except sqlite3.Error as exc:
+        result["diagnostic_status"] = (
+            f"database_error_{type(exc).__name__}"
+        )
+
+    return json.dumps(result, ensure_ascii=False)
 
 
 @mcp.tool()
