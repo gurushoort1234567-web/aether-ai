@@ -178,7 +178,8 @@ def _authenticated_profile(ctx: Context) -> dict | None:
 def diagnose_profile_store(ctx: Context) -> str:
     """Read-only diagnostic for profile database and request-token matching.
 
-    Never returns raw tokens, token hashes, user IDs, or profile names.
+    Never returns connection details, raw tokens, token hashes, user IDs,
+    or profile names. This function does not initialize or modify the schema.
     """
     try:
         request = ctx.request_context.request
@@ -186,10 +187,11 @@ def diagnose_profile_store(ctx: Context) -> str:
     except (AttributeError, RuntimeError):
         token = None
 
-    db_path = Path(DEFAULT_DB).expanduser().resolve()
+    database_url = os.environ.get("DATABASE_URL", "").strip()
     result = {
-        "database_path": str(db_path),
-        "database_exists": db_path.is_file(),
+        "database_backend": "postgresql" if database_url else "sqlite",
+        "database_path": None,
+        "database_exists": None,
         "profile_token_header_present": bool(token),
         "users_table_exists": False,
         "profile_count": None,
@@ -198,41 +200,85 @@ def diagnose_profile_store(ctx: Context) -> str:
         "diagnostic_status": "unknown",
     }
 
-    if not db_path.is_file():
-        result["diagnostic_status"] = "database_file_missing"
-        return json.dumps(result, ensure_ascii=False)
-
     try:
-        uri = f"file:{quote(str(db_path))}?mode=ro"
-        with sqlite3.connect(uri, uri=True, timeout=5) as conn:
-            table = conn.execute(
-                "SELECT name FROM sqlite_master "
-                "WHERE type='table' AND name='users'"
-            ).fetchone()
+        token_hash = (
+            hashlib.sha256(token.encode("utf-8")).hexdigest()
+            if token else None
+        )
 
-            if not table:
-                result["diagnostic_status"] = "users_table_missing"
-                return json.dumps(result, ensure_ascii=False)
+        if database_url:
+            import psycopg
+            from psycopg.rows import dict_row
 
-            result["users_table_exists"] = True
-            result["profile_count"] = conn.execute(
-                "SELECT COUNT(*) FROM users"
-            ).fetchone()[0]
-
-            if token:
-                token_hash = hashlib.sha256(
-                    token.encode("utf-8")
-                ).hexdigest()
-                row = conn.execute(
-                    "SELECT role FROM users WHERE token_hash = ?",
-                    (token_hash,),
+            with psycopg.connect(
+                database_url,
+                connect_timeout=5,
+                row_factory=dict_row,
+                application_name="aether-profile-diagnostic",
+            ) as conn:
+                table = conn.execute(
+                    "SELECT EXISTS ("
+                    "SELECT 1 FROM information_schema.tables "
+                    "WHERE table_schema = current_schema() "
+                    "AND table_name = 'users'"
+                    ") AS present"
                 ).fetchone()
-                if row:
-                    result["token_record_found"] = True
-                    result["matched_role"] = row[0]
+                if not table["present"]:
+                    result["diagnostic_status"] = "users_table_missing"
+                    return json.dumps(result, ensure_ascii=False)
+
+                result["users_table_exists"] = True
+                result["profile_count"] = conn.execute(
+                    "SELECT COUNT(*) AS count FROM users"
+                ).fetchone()["count"]
+
+                if token_hash:
+                    row = conn.execute(
+                        "SELECT role FROM users WHERE token_hash = %s",
+                        (token_hash,),
+                    ).fetchone()
+                    if row:
+                        result["token_record_found"] = True
+                        result["matched_role"] = row["role"]
 
             result["diagnostic_status"] = "check_complete"
-    except sqlite3.Error as exc:
+        else:
+            db_path = Path(DEFAULT_DB).expanduser().resolve()
+            result["database_path"] = str(db_path)
+            result["database_exists"] = db_path.is_file()
+
+            if not db_path.is_file():
+                result["diagnostic_status"] = "database_file_missing"
+                return json.dumps(result, ensure_ascii=False)
+
+            uri = f"file:{quote(str(db_path))}?mode=ro"
+            with sqlite3.connect(uri, uri=True, timeout=5) as conn:
+                table = conn.execute(
+                    "SELECT name FROM sqlite_master "
+                    "WHERE type='table' AND name='users'"
+                ).fetchone()
+
+                if not table:
+                    result["diagnostic_status"] = "users_table_missing"
+                    return json.dumps(result, ensure_ascii=False)
+
+                result["users_table_exists"] = True
+                result["profile_count"] = conn.execute(
+                    "SELECT COUNT(*) FROM users"
+                ).fetchone()[0]
+
+                if token_hash:
+                    row = conn.execute(
+                        "SELECT role FROM users WHERE token_hash = ?",
+                        (token_hash,),
+                    ).fetchone()
+                    if row:
+                        result["token_record_found"] = True
+                        result["matched_role"] = row[0]
+
+                result["diagnostic_status"] = "check_complete"
+    except Exception as exc:
+        # Avoid leaking database URLs, credentials, or SQL details.
         result["diagnostic_status"] = (
             f"database_error_{type(exc).__name__}"
         )
