@@ -54,7 +54,6 @@ class AdminMCPTests(unittest.TestCase):
         self.assertIn("Invalid or missing", result["error"])
 
     @patch("server._authenticated_profile", return_value=None)
-    def test_missing_profile_is_rejected(self, mock_auth):    @patch("server._authenticated_profile", return_value=None)
     def test_missing_profile_is_rejected(self, mock_auth):
         result = json.loads(
             server.admin_create_profile("Test User", self.ctx)
