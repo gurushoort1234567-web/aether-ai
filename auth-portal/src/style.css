@@ -160,3 +160,4 @@ body::after {
 h1,h2,.brand { font-family:"Exo 2",sans-serif; }
 .glass-panel { background:linear-gradient(145deg,rgba(8,17,47,.88),rgba(12,13,39,.82)); border-color:rgba(112,205,255,.34); box-shadow:0 28px 90px rgba(0,0,0,.48),inset 0 1px rgba(255,255,255,.07),0 0 55px rgba(74,120,255,.16); }
 @media (max-width:560px) { .hero-logo-lockup { margin-top:18px; gap:7px; } .hero-logo-symbol { font-size:2.2rem; } .hero-logo-name,.hero-logo-ai { font-size:clamp(1.55rem,8vw,2.2rem); } .hero-tagline { font-size:.68rem; letter-spacing:.10em; margin-bottom:16px; } }
+\n@media (max-width: 560px) { body { background-position: center top; background-attachment: scroll; } }\n
