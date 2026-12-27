@@ -95,8 +95,8 @@ class OAuthSecurityTests(unittest.TestCase):
             "iat": 1900000000,
             "exp": 1900003600,
         }
-        with patch("oauth_security.jwt.get_unverified_header", return_value={"alg": "EdDSA", "kid": "key-1"}), \\
-             patch("oauth_security.jwt.PyJWK.from_dict", return_value=fake_jwk), \\
+        with patch("oauth_security.jwt.get_unverified_header", return_value={"alg": "EdDSA", "kid": "key-1"}), \
+             patch("oauth_security.jwt.PyJWK.from_dict", return_value=fake_jwk), \
              patch("oauth_security.jwt.decode", return_value=claims):
             with self.assertRaises(OAuthVerificationError):
                 verify_access_token("signed.jwt", self.settings, FakeCache())
