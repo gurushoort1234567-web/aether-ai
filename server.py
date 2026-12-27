@@ -172,7 +172,9 @@ def _authenticated_profile(ctx: Context) -> dict | None:
     """Resolve a profile from a verified OAuth identity or legacy profile token."""
     try:
         request = ctx.request_context.request
-        oauth_identity = getattr(request.state, "aether_oauth_identity", None)
+        oauth_identity = request.scope.get("state", {}).get(
+            "aether_oauth_identity"
+        )
         if oauth_identity:
             # A valid OAuth identity without an explicit account link is denied.
             return get_oauth_linked_profile(
