@@ -42,15 +42,22 @@ class OAuthSecurityTests(unittest.TestCase):
         )
         self.assertEqual(result["bearer_methods_supported"], ["header"])
 
+    def test_verification_error_exposes_only_a_safe_reason_code(self):
+        error = OAuthVerificationError("Bearer token signature is invalid.", "jwt_signature_invalid")
+        self.assertEqual(error.reason_code, "jwt_signature_invalid")
+        self.assertNotIn("token", error.reason_code)
+
     def test_rejects_non_eddsa_algorithm_before_key_lookup(self):
         with patch("oauth_security.jwt.get_unverified_header", return_value={"alg": "HS256", "kid": "k1"}):
-            with self.assertRaises(OAuthVerificationError):
+            with self.assertRaises(OAuthVerificationError) as caught:
                 verify_access_token("token", self.settings, FakeCache())
+        self.assertEqual(caught.exception.reason_code, "jwt_algorithm_unsupported")
 
     def test_rejects_missing_key_id(self):
         with patch("oauth_security.jwt.get_unverified_header", return_value={"alg": "EdDSA"}):
-            with self.assertRaises(OAuthVerificationError):
+            with self.assertRaises(OAuthVerificationError) as caught:
                 verify_access_token("token", self.settings, FakeCache())
+        self.assertEqual(caught.exception.reason_code, "jwt_kid_missing")
 
     def test_validates_signature_issuer_audience_and_required_claims(self):
         claims = {
