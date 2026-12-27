@@ -136,6 +136,15 @@ def _ensure_postgres_schema(conn: _PostgresConnection) -> None:
             PRIMARY KEY (issuer, subject),
             FOREIGN KEY (user_id) REFERENCES users(user_id)
         )""",
+        """CREATE TABLE IF NOT EXISTS oauth_pairing_challenges (
+            challenge_hash TEXT PRIMARY KEY,
+            user_id TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            expires_at TEXT NOT NULL,
+            consumed_at TEXT,
+            FOREIGN KEY (user_id) REFERENCES users(user_id)
+        )""",
+        "CREATE INDEX IF NOT EXISTS idx_oauth_pairing_expiry ON oauth_pairing_challenges(expires_at)",
         "ALTER TABLE users ADD COLUMN IF NOT EXISTS role TEXT NOT NULL DEFAULT 'user'",
         "ALTER TABLE tasks ADD COLUMN IF NOT EXISTS user_id TEXT",
         "ALTER TABLE memories ADD COLUMN IF NOT EXISTS user_id TEXT",
@@ -279,6 +288,20 @@ def _connect(db_path: str | None = None) -> Iterator[Any]:
                     FOREIGN KEY (user_id) REFERENCES users(user_id)
                 )
             """)
+
+            conn.execute("""
+                CREATE TABLE IF NOT EXISTS oauth_pairing_challenges (
+                    challenge_hash TEXT PRIMARY KEY,
+                    user_id TEXT NOT NULL,
+                    created_at TEXT NOT NULL,
+                    expires_at TEXT NOT NULL,
+                    consumed_at TEXT,
+                    FOREIGN KEY (user_id) REFERENCES users(user_id)
+                )
+            """)
+            conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_oauth_pairing_expiry ON oauth_pairing_challenges(expires_at)"
+            )
 
             conn.execute(
                 "CREATE INDEX IF NOT EXISTS idx_preferences_user_id ON user_preferences(user_id)"
@@ -844,6 +867,105 @@ def get_oauth_linked_profile(issuer: str,
             (issuer, subject),
         ).fetchone()
     return dict(row) if row is not None else None
+
+
+def create_oauth_pairing_challenge(
+    user_id: str,
+    db_path: str | None = None,
+) -> dict[str, Any]:
+    """Create a short-lived, single-use challenge for an authenticated profile."""
+    import hashlib
+    import secrets
+    from datetime import timedelta
+
+    if not isinstance(user_id, str) or not user_id.strip():
+        raise ValueError("An authenticated AETHER profile is required.")
+
+    challenge = secrets.token_urlsafe(32)
+    challenge_hash = hashlib.sha256(challenge.encode("utf-8")).hexdigest()
+    now_dt = datetime.now(timezone.utc)
+    now = now_dt.isoformat()
+    expires_at = (now_dt + timedelta(minutes=10)).isoformat()
+
+    with _connect(db_path) as conn:
+        _require_user(conn, user_id)
+        conn.execute(
+            """INSERT INTO oauth_pairing_challenges
+               (challenge_hash, user_id, created_at, expires_at, consumed_at)
+               VALUES (?, ?, ?, ?, NULL)""",
+            (challenge_hash, user_id, now, expires_at),
+        )
+
+    return {
+        "challenge": challenge,
+        "expires_at": expires_at,
+        "expires_in_seconds": 600,
+        "single_use": True,
+    }
+
+
+def redeem_oauth_pairing_challenge(
+    issuer: str,
+    subject: str,
+    challenge: str,
+    db_path: str | None = None,
+) -> dict[str, Any]:
+    """Atomically consume a challenge and link the verified OAuth identity."""
+    import hashlib
+
+    if (
+        not isinstance(issuer, str)
+        or not issuer.startswith("https://")
+        or len(issuer) > 512
+        or not isinstance(subject, str)
+        or not subject.strip()
+        or len(subject) > 255
+        or not isinstance(challenge, str)
+        or len(challenge) < 32
+        or len(challenge) > 128
+    ):
+        raise ValueError("OAuth identity or pairing challenge is invalid.")
+
+    challenge_hash = hashlib.sha256(challenge.encode("utf-8")).hexdigest()
+    now = _now()
+
+    with _connect(db_path) as conn:
+        existing = conn.execute(
+            "SELECT 1 FROM oauth_identity_links WHERE issuer = ? AND subject = ?",
+            (issuer, subject),
+        ).fetchone()
+        if existing is not None:
+            raise ValueError("This OAuth identity is already linked.")
+
+        consumed = conn.execute(
+            """UPDATE oauth_pairing_challenges
+               SET consumed_at = ?
+               WHERE challenge_hash = ?
+                 AND consumed_at IS NULL
+                 AND expires_at > ?
+               RETURNING user_id""",
+            (now, challenge_hash, now),
+        ).fetchone()
+        if consumed is None:
+            raise ValueError("Pairing challenge is invalid, expired, or already used.")
+
+        user_id = consumed["user_id"]
+        linked = conn.execute(
+            """INSERT INTO oauth_identity_links
+               (issuer, subject, user_id, created_at)
+               VALUES (?, ?, ?, ?)
+               ON CONFLICT (issuer, subject) DO NOTHING
+               RETURNING user_id""",
+            (issuer, subject, user_id, now),
+        ).fetchone()
+        if linked is None:
+            raise ValueError("This OAuth identity is already linked.")
+
+    return {
+        "linked": True,
+        "status": "linked",
+        "note": "OAuth identity linked to the authenticated AETHER profile.",
+    }
 
 
 def get_profile(user_id: str,
