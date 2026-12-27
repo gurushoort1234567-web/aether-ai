@@ -154,7 +154,7 @@ async function renderLogin(auth) {
     password.autocomplete = mode === "signup" ? "new-password" : "current-password";
     submit.textContent = mode === "signup" ? "Create account" : "Sign in";
     toggle.textContent = mode === "signup" ? "I already have an account" : "Create an account";
-    card.querySelector("h1").textContent = mode === "signup" ? "Create your account" : "Welcome back";
+    card.querySelector("h1").textContent = mode === "signup" ? "Create your account" : "Welcome to AETHER World";
     card.querySelector(".muted").textContent = mode === "signup" ? "Start your journey with AETHER AI." : "Step into your own intelligent universe.";
   });
 
