@@ -833,16 +833,6 @@ def get_oauth_linked_profile(issuer: str,
         return None
 
     with _connect(db_path) as conn:
-        conn.execute("""
-            CREATE TABLE IF NOT EXISTS oauth_identity_links (
-                issuer TEXT NOT NULL,
-                subject TEXT NOT NULL,
-                user_id TEXT NOT NULL,
-                created_at TEXT NOT NULL,
-                PRIMARY KEY (issuer, subject),
-                FOREIGN KEY (user_id) REFERENCES users(user_id)
-            )
-        """)
         row = conn.execute(
             """
             SELECT u.user_id, u.display_name, u.user_nickname,
