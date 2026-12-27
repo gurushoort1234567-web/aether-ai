@@ -128,6 +128,14 @@ def _ensure_postgres_schema(conn: _PostgresConnection) -> None:
             updated_at TEXT NOT NULL,
             FOREIGN KEY (user_id) REFERENCES users(user_id)
         )""",
+        """CREATE TABLE IF NOT EXISTS oauth_identity_links (
+            issuer TEXT NOT NULL,
+            subject TEXT NOT NULL,
+            user_id TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            PRIMARY KEY (issuer, subject),
+            FOREIGN KEY (user_id) REFERENCES users(user_id)
+        )""",
         "ALTER TABLE users ADD COLUMN IF NOT EXISTS role TEXT NOT NULL DEFAULT 'user'",
         "ALTER TABLE tasks ADD COLUMN IF NOT EXISTS user_id TEXT",
         "ALTER TABLE memories ADD COLUMN IF NOT EXISTS user_id TEXT",
@@ -257,6 +265,17 @@ def _connect(db_path: str | None = None) -> Iterator[Any]:
                     status TEXT NOT NULL DEFAULT 'recorded_not_scheduled',
                     created_at TEXT NOT NULL,
                     updated_at TEXT NOT NULL,
+                    FOREIGN KEY (user_id) REFERENCES users(user_id)
+                )
+            """)
+
+            conn.execute("""
+                CREATE TABLE IF NOT EXISTS oauth_identity_links (
+                    issuer TEXT NOT NULL,
+                    subject TEXT NOT NULL,
+                    user_id TEXT NOT NULL,
+                    created_at TEXT NOT NULL,
+                    PRIMARY KEY (issuer, subject),
                     FOREIGN KEY (user_id) REFERENCES users(user_id)
                 )
             """)
@@ -794,6 +813,46 @@ def authenticate_profile(access_token: str,
             (token_hash,),
         ).fetchone()
 
+    return dict(row) if row is not None else None
+
+
+def get_oauth_linked_profile(issuer: str,
+                              subject: str,
+                              db_path: str | None = None) -> dict[str, Any] | None:
+    """Resolve only an explicitly linked OAuth issuer/subject pair.
+
+    This lookup never links accounts by email, display name, or client input.
+    An absent mapping fails closed and returns None.
+    """
+    if (
+        not isinstance(issuer, str) or not issuer.startswith("https://")
+        or len(issuer) > 512
+        or not isinstance(subject, str) or not subject.strip()
+        or len(subject) > 255
+    ):
+        return None
+
+    with _connect(db_path) as conn:
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS oauth_identity_links (
+                issuer TEXT NOT NULL,
+                subject TEXT NOT NULL,
+                user_id TEXT NOT NULL,
+                created_at TEXT NOT NULL,
+                PRIMARY KEY (issuer, subject),
+                FOREIGN KEY (user_id) REFERENCES users(user_id)
+            )
+        """)
+        row = conn.execute(
+            """
+            SELECT u.user_id, u.display_name, u.user_nickname,
+                   u.ai_nickname, u.created_at, u.updated_at, u.role
+            FROM oauth_identity_links AS l
+            JOIN users AS u ON u.user_id = l.user_id
+            WHERE l.issuer = ? AND l.subject = ?
+            """,
+            (issuer, subject),
+        ).fetchone()
     return dict(row) if row is not None else None
 
 
