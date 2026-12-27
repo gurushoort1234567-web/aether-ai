@@ -1,6 +1,7 @@
 import asyncio
 import hashlib
 import json
+import logging
 import os
 import secrets
 import sqlite3
@@ -11,6 +12,8 @@ from mcp.server.transport_security import TransportSecuritySettings
 from mcp.server.fastmcp import FastMCP, Context
 from starlette.responses import JSONResponse
 from starlette.routing import Route
+
+logger = logging.getLogger("aether.oauth")
 
 # Render supplies the hostname assigned to each service. Keep the production
 # hostname explicitly allowed and add the current service hostname so the
@@ -530,7 +533,8 @@ class BearerAuthMiddleware:
         expected = os.environ.get("MCP_API_TOKEN", "")
         headers = dict(scope.get("headers", []))
         auth = headers.get(b"authorization", b"").decode("latin-1")
-        supplied = auth[len("Bearer "):] if auth.startswith("Bearer ") else ""
+        has_bearer_scheme = auth.startswith("Bearer ")
+        supplied = auth[len("Bearer "):] if has_bearer_scheme else ""
 
         # Preserve the existing legacy MCP bearer-token path.
         if expected and supplied and secrets.compare_digest(supplied, expected):
@@ -546,6 +550,10 @@ class BearerAuthMiddleware:
         )
 
         if not supplied:
+            reason = "missing_authorization_header" if not auth else (
+                "empty_bearer_token" if has_bearer_scheme else "invalid_authorization_scheme"
+            )
+            logger.warning("oauth_auth_rejected reason=%s", reason)
             response = JSONResponse(
                 {"error": "Unauthorized"},
                 status_code=401,
@@ -555,7 +563,9 @@ class BearerAuthMiddleware:
 
         try:
             claims = verify_access_token(supplied)
-        except OAuthVerificationError:
+        except OAuthVerificationError as exc:
+            reason = getattr(exc, "reason_code", "verification_failed")
+            logger.warning("oauth_auth_rejected reason=%s", reason)
             response = JSONResponse(
                 {"error": "Unauthorized"},
                 status_code=401,
