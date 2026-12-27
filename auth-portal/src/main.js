@@ -33,6 +33,7 @@ async function continueAuthorization(auth) {
 
 function buildCard(title, subtitle) {
   const shell = el("section", undefined, "auth-card glass-panel");
+  shell.id = "security";
   shell.setAttribute("aria-labelledby", "auth-title");
   shell.append(el("p", "SECURE ACCESS · STAGING", "eyebrow"));
   const heading = el("h1", title);
@@ -49,7 +50,7 @@ function mountPortal(card, page = "login") {
   brand.setAttribute("aria-label", "AETHER AI home");
   brand.append(el("span", "✦", "brand-mark"), el("span", "AETHER", "brand-name"), el("span", "AI", "brand-ai"));
   const nav = el("nav", undefined, "top-nav");
-  [["Home", "#home"], ["Features", "#features"], ["Security", "#security"], ["Help", "mailto:support@aether-ai.example"]].forEach(([label, href]) => {
+  [["Home", "#home"], ["Features", "#features"], ["Security", "#security"], ["Help", "#help"]].forEach(([label, href]) => {
     const link = el("a", label);
     link.href = href;
     if (href.startsWith("mailto:")) link.setAttribute("aria-label", "Contact support");
@@ -85,7 +86,7 @@ function mountPortal(card, page = "login") {
   main.append(hero, authArea);
 
   const footer = el("footer", undefined, "portal-footer");
-  footer.id = "security";
+  footer.id = "help";
   footer.append(el("span", "✧ Neon Auth · Staging environment", "footer-status"));
   footer.append(el("span", "AETHER AI · Secure access experience", "footer-note"));
   shell.append(header, main, footer);
