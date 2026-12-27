@@ -145,9 +145,17 @@ async def ask_ai(prompt: str, provider: str = "auto") -> str:
     return await asyncio.to_thread(_ask_ai_sync, prompt, provider)
 
 
+from oauth_security import (
+    OAuthVerificationError,
+    oauth_settings,
+    protected_resource_metadata,
+    verify_access_token,
+)
+
 from agent_core import (
     DEFAULT_DB,
     authenticate_profile,
+    get_oauth_linked_profile,
     bootstrap_first_admin as core_bootstrap_first_admin,
     cancel_task as core_cancel_task,
     get_task_history as core_get_task_history,
@@ -161,9 +169,16 @@ from agent_core import (
 
 
 def _authenticated_profile(ctx: Context) -> dict | None:
-    """Resolve the profile from this request's verified profile token."""
+    """Resolve a profile from a verified OAuth identity or legacy profile token."""
     try:
         request = ctx.request_context.request
+        oauth_identity = getattr(request.state, "aether_oauth_identity", None)
+        if oauth_identity:
+            # A valid OAuth identity without an explicit account link is denied.
+            return get_oauth_linked_profile(
+                oauth_identity.get("iss", ""),
+                oauth_identity.get("sub", ""),
+            )
         token = request.headers.get("X-AETHER-Profile-Token")
     except (AttributeError, RuntimeError):
         return None
@@ -434,7 +449,24 @@ async def health(request):
 app.routes.insert(0, Route("/health", health))
 
 
+async def oauth_protected_resource_metadata(request):
+    """RFC 9728 metadata for the Staging MCP protected resource."""
+    config = oauth_settings()
+    return JSONResponse(
+        protected_resource_metadata(
+            resource=config["audience"],
+            issuer=config["issuer"],
+        )
+    )
+
+
+OAUTH_METADATA_PATH = "/.well-known/oauth-protected-resource/mcp"
+app.routes.insert(0, Route(OAUTH_METADATA_PATH, oauth_protected_resource_metadata))
+
+
 class BearerAuthMiddleware:
+    """Accept the legacy shared token or a separately verified Neon OAuth JWT."""
+
     def __init__(self, app):
         self.app = app
 
@@ -442,37 +474,51 @@ class BearerAuthMiddleware:
         if scope["type"] != "http":
             return await self.app(scope, receive, send)
 
-        if scope["path"] == "/health":
+        path = scope.get("path", "")
+        if path in ("/health", OAUTH_METADATA_PATH):
             return await self.app(scope, receive, send)
 
         expected = os.environ.get("MCP_API_TOKEN", "")
-
-        if not expected:
-            response = JSONResponse(
-                {"error": "Server authentication not configured"},
-                status_code=503
-            )
-            return await response(scope, receive, send)
-
         headers = dict(scope.get("headers", []))
         auth = headers.get(b"authorization", b"").decode("latin-1")
+        supplied = auth[len("Bearer "):] if auth.startswith("Bearer ") else ""
 
-        if not auth.startswith("Bearer "):
+        # Preserve the existing legacy MCP bearer-token path.
+        if expected and supplied and secrets.compare_digest(supplied, expected):
+            return await self.app(scope, receive, send)
+
+        metadata_url = os.environ.get(
+            "AETHER_OAUTH_RESOURCE_METADATA_URL",
+            "https://aether-ai-staging.onrender.com/.well-known/oauth-protected-resource/mcp",
+        )
+        challenge = (
+            'Bearer realm="AETHER AI", '
+            f'resource_metadata="{metadata_url}"'
+        )
+
+        if not supplied:
             response = JSONResponse(
                 {"error": "Unauthorized"},
-                status_code=401
+                status_code=401,
+                headers={"WWW-Authenticate": challenge},
             )
             return await response(scope, receive, send)
 
-        supplied = auth[len("Bearer "):]
-
-        if not secrets.compare_digest(supplied, expected):
+        try:
+            claims = verify_access_token(supplied)
+        except OAuthVerificationError:
             response = JSONResponse(
-                {"error": "Invalid API token"},
-                status_code=401
+                {"error": "Unauthorized"},
+                status_code=401,
+                headers={"WWW-Authenticate": challenge},
             )
             return await response(scope, receive, send)
 
+        # Starlette/FastMCP reads request.state from this ASGI scope.
+        scope.setdefault("state", {})["aether_oauth_identity"] = {
+            "iss": claims["iss"],
+            "sub": claims["sub"],
+        }
         return await self.app(scope, receive, send)
 
 
