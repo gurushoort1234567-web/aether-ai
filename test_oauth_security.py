@@ -85,6 +85,22 @@ class OAuthSecurityTests(unittest.TestCase):
             with self.assertRaises(OAuthVerificationError):
                 verify_access_token("signed.jwt", self.settings, FakeCache())
 
+    def test_rejects_audience_array_with_an_additional_resource(self):
+        fake_jwk = MagicMock()
+        fake_jwk.key = MagicMock()
+        claims = {
+            "iss": self.settings["issuer"],
+            "aud": [self.settings["audience"], "https://another-resource.example"],
+            "sub": "neon-subject-123",
+            "iat": 1900000000,
+            "exp": 1900003600,
+        }
+        with patch("oauth_security.jwt.get_unverified_header", return_value={"alg": "EdDSA", "kid": "key-1"}), \\
+             patch("oauth_security.jwt.PyJWK.from_dict", return_value=fake_jwk), \\
+             patch("oauth_security.jwt.decode", return_value=claims):
+            with self.assertRaises(OAuthVerificationError):
+                verify_access_token("signed.jwt", self.settings, FakeCache())
+
     def test_rejects_empty_subject_even_after_decode(self):
         fake_jwk = MagicMock()
         fake_jwk.key = MagicMock()
