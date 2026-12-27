@@ -132,7 +132,7 @@ async function renderLogin(auth) {
   }
 
   let mode = "signin";
-  const card = buildCard("Welcome back", "Sign in to your AETHER universe.");
+  const card = buildCard("Welcome to AETHER World", "Step into your own intelligent universe.");
   const form = document.createElement("form");
   const email = addField(form, "Email address", "email", "email", "email");
   const password = addField(form, "Password", "password", "password", "current-password");
@@ -155,7 +155,7 @@ async function renderLogin(auth) {
     submit.textContent = mode === "signup" ? "Create account" : "Sign in";
     toggle.textContent = mode === "signup" ? "I already have an account" : "Create an account";
     card.querySelector("h1").textContent = mode === "signup" ? "Create your account" : "Welcome back";
-    card.querySelector(".muted").textContent = mode === "signup" ? "Start your journey with AETHER AI." : "Sign in to your AETHER universe.";
+    card.querySelector(".muted").textContent = mode === "signup" ? "Start your journey with AETHER AI." : "Step into your own intelligent universe.";
   });
 
   form.append(submit, toggle, status);
