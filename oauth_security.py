@@ -6,6 +6,7 @@ profile identifiers and never auto-links an OAuth subject to an AETHER profile.
 from __future__ import annotations
 
 import json
+import logging
 import os
 import threading
 import time
@@ -21,8 +22,15 @@ DEFAULT_JWKS_URL = DEFAULT_ISSUER + "/.well-known/jwks.json"
 DEFAULT_AUDIENCE = "https://aether-ai-staging.onrender.com/mcp"
 
 
+logger = logging.getLogger("aether.oauth")
+
+
 class OAuthVerificationError(Exception):
     """Raised when a bearer token cannot be safely validated."""
+
+    def __init__(self, message: str, reason_code: str = "verification_failed"):
+        super().__init__(message)
+        self.reason_code = reason_code
 
 
 class JWKSCache:
@@ -41,10 +49,10 @@ class JWKSCache:
             with urlopen(request, timeout=self.timeout_seconds) as response:
                 payload = json.loads(response.read(65536).decode("utf-8"))
         except Exception as exc:
-            raise OAuthVerificationError("Unable to retrieve signing keys.") from exc
+            raise OAuthVerificationError("Unable to retrieve signing keys.", "jwks_fetch_failed") from exc
 
         if not isinstance(payload, dict) or not isinstance(payload.get("keys"), list):
-            raise OAuthVerificationError("Signing-key document is invalid.")
+            raise OAuthVerificationError("Signing-key document is invalid.", "jwks_document_invalid")
 
         keys = {}
         for item in payload["keys"]:
@@ -61,7 +69,7 @@ class JWKSCache:
             ):
                 keys[kid] = item
         if not keys:
-            raise OAuthVerificationError("No supported Ed25519 signing keys found.")
+            raise OAuthVerificationError("No supported Ed25519 signing keys found.", "jwks_no_supported_keys")
         return keys
 
     def get_key(self, url: str, kid: str) -> dict:
@@ -73,7 +81,7 @@ class JWKSCache:
                 self._expires_at = now + self.ttl_seconds
             item = self._keys.get(kid)
             if item is None:
-                raise OAuthVerificationError("Token signing key was not found.")
+                raise OAuthVerificationError("Token signing key was not found.", "jwks_kid_not_found")
             return item
 
 
@@ -92,20 +100,20 @@ def verify_access_token(
 ) -> dict:
     """Verify signature and mandatory OIDC/OAuth claims; fail closed."""
     if not isinstance(token, str) or not token or len(token) > 16384:
-        raise OAuthVerificationError("Bearer token is missing or malformed.")
+        raise OAuthVerificationError("Bearer token is missing or malformed.", "token_missing_or_malformed")
 
     config = settings or oauth_settings()
     key_cache = cache or _DEFAULT_CACHE
     try:
         header = jwt.get_unverified_header(token)
     except jwt.PyJWTError as exc:
-        raise OAuthVerificationError("Bearer token header is invalid.") from exc
+        raise OAuthVerificationError("Bearer token header is invalid.", "jwt_header_invalid") from exc
 
     if header.get("alg") != "EdDSA":
-        raise OAuthVerificationError("Unsupported token signing algorithm.")
+        raise OAuthVerificationError("Unsupported token signing algorithm.", "jwt_algorithm_unsupported")
     kid = header.get("kid")
     if not isinstance(kid, str) or not kid:
-        raise OAuthVerificationError("Token key identifier is missing.")
+        raise OAuthVerificationError("Token key identifier is missing.", "jwt_kid_missing")
 
     jwk = key_cache.get_key(config["jwks_url"], kid)
     try:
@@ -126,18 +134,30 @@ def verify_access_token(
             },
             leeway=30,
         )
+    except jwt.ExpiredSignatureError as exc:
+        raise OAuthVerificationError("Bearer token has expired.", "jwt_expired") from exc
+    except jwt.ImmatureSignatureError as exc:
+        raise OAuthVerificationError("Bearer token is not yet valid.", "jwt_not_yet_valid") from exc
+    except jwt.InvalidIssuerError as exc:
+        raise OAuthVerificationError("Bearer token issuer is invalid.", "jwt_issuer_mismatch") from exc
+    except jwt.InvalidAudienceError as exc:
+        raise OAuthVerificationError("Bearer token audience is invalid.", "jwt_audience_mismatch") from exc
+    except jwt.InvalidSignatureError as exc:
+        raise OAuthVerificationError("Bearer token signature is invalid.", "jwt_signature_invalid") from exc
     except jwt.PyJWTError as exc:
-        raise OAuthVerificationError("Bearer token claims or signature are invalid.") from exc
+        raise OAuthVerificationError("Bearer token claims or signature are invalid.", "jwt_claims_invalid") from exc
+    except (TypeError, ValueError) as exc:
+        raise OAuthVerificationError("Bearer token signing key is invalid.", "jwks_signing_key_invalid") from exc
 
     # PyJWT accepts an audience list containing the requested value. AETHER
     # requires the resource to be the sole audience to avoid token confusion.
     audience = claims.get("aud")
     if audience not in (config["audience"], [config["audience"]]):
-        raise OAuthVerificationError("Token audience is not the exact MCP resource.")
+        raise OAuthVerificationError("Token audience is not the exact MCP resource.", "jwt_audience_not_exact")
 
     subject = claims.get("sub")
     if not isinstance(subject, str) or not subject.strip() or len(subject) > 255:
-        raise OAuthVerificationError("Token subject is invalid.")
+        raise OAuthVerificationError("Token subject is invalid.", "jwt_subject_invalid")
     return claims
 
 
