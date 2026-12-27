@@ -11,12 +11,6 @@ function el(tag, text, className) {
   return node;
 }
 
-function showMessage(message, kind = "info") {
-  const box = el("p", message, `notice ${kind}`);
-  box.setAttribute("role", kind === "error" ? "alert" : "status");
-  app.replaceChildren(box);
-}
-
 function currentParams() {
   return new URLSearchParams(window.location.search);
 }
@@ -38,15 +32,68 @@ async function continueAuthorization(auth) {
 }
 
 function buildCard(title, subtitle) {
-  const shell = el("section", undefined, "card");
-  shell.append(el("p", "AETHER AI", "eyebrow"));
-  shell.append(el("h1", title));
-  shell.append(el("p", subtitle, "muted"));
+  const shell = el("section", undefined, "auth-card glass-panel");
+  shell.setAttribute("aria-labelledby", "auth-title");
+  shell.append(el("p", "SECURE ACCESS · STAGING", "eyebrow"));
+  const heading = el("h1", title);
+  heading.id = "auth-title";
+  shell.append(heading, el("p", subtitle, "muted"));
   return shell;
 }
 
+function mountPortal(card, page = "login") {
+  const shell = el("div", undefined, "portal-shell");
+  const header = el("header", undefined, "topbar");
+  const brand = el("a", undefined, "brand");
+  brand.href = "/";
+  brand.setAttribute("aria-label", "AETHER AI home");
+  brand.append(el("span", "✦", "brand-mark"), el("span", "AETHER", "brand-name"), el("span", "AI", "brand-ai"));
+  const nav = el("nav", undefined, "top-nav");
+  [["Home", "#home"], ["Features", "#features"], ["Security", "#security"], ["Help", "mailto:support@aether-ai.example"]].forEach(([label, href]) => {
+    const link = el("a", label);
+    link.href = href;
+    if (href.startsWith("mailto:")) link.setAttribute("aria-label", "Contact support");
+    nav.append(link);
+  });
+  const stage = el("span", "STAGING", "stage-pill");
+  header.append(brand, nav, stage);
+
+  const main = el("main", undefined, "main-layout");
+  const hero = el("section", undefined, "hero-panel");
+  hero.id = "home";
+  hero.append(el("p", "YOUR UNIVERSE. YOUR AI.", "hero-kicker"));
+  hero.append(el("h2", "Dream beyond limits.\nBuild with AETHER.", "hero-title"));
+  hero.append(el("p", "One intelligent companion for your ideas, everyday tasks and next big move.", "hero-copy"));
+  const orbit = el("div", undefined, "orbit-art");
+  orbit.setAttribute("aria-hidden", "true");
+  orbit.append(el("div", undefined, "orbit orbit-one"), el("div", undefined, "orbit orbit-two"), el("div", undefined, "planet"));
+  const logo = el("div", "A", "aether-orb-logo");
+  orbit.append(logo);
+  hero.append(orbit);
+
+  const features = el("div", undefined, "feature-grid");
+  features.id = "features";
+  [["◉", "Voice Assistant"], ["⌁", "BGMI Assistant"], ["◈", "Finance Updates"], ["✧", "Social Tools"], ["＋", "SOS & Recovery"]].forEach(([symbol, label]) => {
+    const item = el("div", undefined, "feature-item");
+    item.append(el("span", symbol, "feature-icon"), el("span", label));
+    features.append(item);
+  });
+  hero.append(features);
+
+  const authArea = el("section", undefined, "auth-area");
+  authArea.append(card);
+  main.append(hero, authArea);
+
+  const footer = el("footer", undefined, "portal-footer");
+  footer.id = "security";
+  footer.append(el("span", "✧ Neon Auth · Staging environment", "footer-status"));
+  footer.append(el("span", "AETHER AI · Secure access experience", "footer-note"));
+  shell.append(header, main, footer);
+  app.replaceChildren(shell);
+}
+
 function addField(form, labelText, type, name, autocomplete) {
-  const label = el("label", labelText);
+  const label = el("label", labelText, "field-label");
   const input = document.createElement("input");
   input.type = type;
   input.name = name;
@@ -56,6 +103,14 @@ function addField(form, labelText, type, name, autocomplete) {
   label.append(input);
   form.append(label);
   return input;
+}
+
+function showMessage(message, kind = "info") {
+  const card = buildCard("AETHER access", "Your secure Staging sign-in experience.");
+  const box = el("p", message, `notice ${kind}`);
+  box.setAttribute("role", kind === "error" ? "alert" : "status");
+  card.append(box);
+  mountPortal(card, "message");
 }
 
 async function renderLogin(auth) {
@@ -72,17 +127,16 @@ async function renderLogin(auth) {
         return;
       }
     } catch {
-      // A missing/expired session falls through to the sign-in form.
+      // An absent or expired session falls through to sign-in.
     }
   }
 
   let mode = "signin";
-  const card = buildCard("Sign in securely", "Use your AETHER Staging account to continue.");
+  const card = buildCard("Welcome back", "Sign in to your AETHER universe.");
   const form = document.createElement("form");
-  form.noValidate = false;
   const email = addField(form, "Email address", "email", "email", "email");
-  const password = addField(form, "Password", "password", "password", mode === "signup" ? "new-password" : "current-password");
-  const name = addField(form, "Name", "text", "name", "name");
+  const password = addField(form, "Password", "password", "password", "current-password");
+  const name = addField(form, "Your name", "text", "name", "name");
   name.hidden = true;
   name.required = false;
 
@@ -100,7 +154,8 @@ async function renderLogin(auth) {
     password.autocomplete = mode === "signup" ? "new-password" : "current-password";
     submit.textContent = mode === "signup" ? "Create account" : "Sign in";
     toggle.textContent = mode === "signup" ? "I already have an account" : "Create an account";
-    card.querySelector("h1").textContent = mode === "signup" ? "Create your account" : "Sign in securely";
+    card.querySelector("h1").textContent = mode === "signup" ? "Create your account" : "Welcome back";
+    card.querySelector(".muted").textContent = mode === "signup" ? "Start your journey with AETHER AI." : "Sign in to your AETHER universe.";
   });
 
   form.append(submit, toggle, status);
@@ -109,14 +164,10 @@ async function renderLogin(auth) {
     submit.disabled = true;
     status.textContent = "Please wait…";
     try {
-      const credentials = {
-        email: email.value.trim(),
-        password: password.value
-      };
+      const credentials = { email: email.value.trim(), password: password.value };
       const result = mode === "signup"
         ? await auth.signUp.email({ ...credentials, name: name.value.trim() })
         : await auth.signIn.email(credentials);
-
       if (result?.error) throw new Error(result.error.message || "Sign-in failed.");
       if (oauthVisit && !result?.data?.redirect) {
         await continueAuthorization(auth);
@@ -133,10 +184,9 @@ async function renderLogin(auth) {
   });
 
   card.append(form);
-  if (oauthVisit) {
-    card.append(el("p", "After sign-in, AETHER will return you to the requested access approval.", "fine-print"));
-  }
-  app.replaceChildren(card);
+  card.append(el("p", "Your credentials are handled by the configured Neon Auth service.", "fine-print"));
+  if (oauthVisit) card.append(el("p", "After sign-in, AETHER will return you to the requested access approval.", "fine-print"));
+  mountPortal(card);
 }
 
 async function renderConsent(auth) {
@@ -160,7 +210,9 @@ async function renderConsent(auth) {
     return;
   }
 
-  const card = buildCard("Approve access?", "Review the application and requested access before continuing.");
+  const card = buildCard("Review access", "Check the application details before granting access.");
+  const clientHeading = el("h2", "Application details");
+  card.append(clientHeading);
   const details = el("dl", undefined, "details");
   const addDetail = (label, value) => {
     if (!value) return;
@@ -172,7 +224,7 @@ async function renderConsent(auth) {
     const result = await auth.oauth2.publicClient({ query: { client_id: clientId } });
     if (result?.error || !result?.data) throw new Error("Unable to verify this application.");
     const client = result.data;
-    card.append(el("h2", client.client_name || "An application"));
+    clientHeading.textContent = client.client_name || "An application";
     addDetail("Application website", client.client_uri || "Not provided");
     addDetail("Requested permissions", params.get("scope") || "No scope details supplied");
     addDetail("Protected resource", params.get("resource") || "AETHER Staging MCP");
@@ -181,8 +233,7 @@ async function renderConsent(auth) {
       try { addDetail("Returns to", new URL(redirect).host); }
       catch { addDetail("Returns to", "Client redirect provided"); }
     }
-    card.append(details);
-    card.append(el("p", "Only approve if you recognize this application and agree to the requested access.", "fine-print"));
+    card.append(details, el("p", "Only approve if you recognize this application and agree to the requested access.", "fine-print"));
 
     const actions = el("div", undefined, "actions");
     const allow = el("button", "Allow access", "primary");
@@ -206,7 +257,7 @@ async function renderConsent(auth) {
     deny.addEventListener("click", () => answer(false));
     actions.append(allow, deny);
     card.append(actions, status);
-    app.replaceChildren(card);
+    mountPortal(card, "consent");
   } catch (error) {
     showMessage(error?.message || "Unable to load the application details.", "error");
   }
