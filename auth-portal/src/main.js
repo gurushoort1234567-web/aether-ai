@@ -276,7 +276,9 @@ async function renderConsent(auth) {
 async function start() {
   try {
     const auth = makeAuthClient();
-    const page = currentParams().get("page");
+    const page = window.location.pathname.replace(/\\/+$/, "") === "/consent"
+      ? "consent"
+      : currentParams().get("page");
     if (page === "consent") await renderConsent(auth);
     else await renderLogin(auth);
   } catch (error) {
