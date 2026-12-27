@@ -10,7 +10,8 @@
   <p>Opening AETHER AI secure access…</p>
   <script>
     const query = window.location.search || "";
-    window.location.replace("/?page=consent" + query);
+    const consentQuery = query ? "&" + query.slice(1) : "";
+    window.location.replace("/?page=consent" + consentQuery);
   </script>
 </body>
 </html>
