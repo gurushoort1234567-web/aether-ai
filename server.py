@@ -155,6 +155,8 @@ from oauth_security import (
 from agent_core import (
     DEFAULT_DB,
     authenticate_profile,
+    create_oauth_pairing_challenge as core_create_oauth_pairing_challenge,
+    redeem_oauth_pairing_challenge as core_redeem_oauth_pairing_challenge,
     get_oauth_linked_profile,
     bootstrap_first_admin as core_bootstrap_first_admin,
     cancel_task as core_cancel_task,
@@ -393,6 +395,51 @@ def admin_bootstrap_first_admin(display_name: str, ctx: Context) -> str:
         result = core_bootstrap_first_admin(
             display_name,
             bootstrap_secret,
+        )
+        return json.dumps(result, ensure_ascii=False)
+    except ValueError as exc:
+        return json.dumps({"error": str(exc)}, ensure_ascii=False)
+
+
+@mcp.tool()
+def create_oauth_pairing_challenge(ctx: Context) -> str:
+    """Create a ten-minute, single-use OAuth pairing challenge for this legacy-authenticated profile."""
+    try:
+        request = ctx.request_context.request
+        if request.scope.get("state", {}).get("aether_oauth_identity"):
+            return json.dumps({"error": "Use a legacy AETHER profile session to create the pairing challenge."})
+        token = request.headers.get("X-AETHER-Profile-Token")
+    except (AttributeError, RuntimeError):
+        return json.dumps({"error": "Authenticated AETHER profile required."})
+
+    profile = authenticate_profile(token) if token else None
+    if profile is None:
+        return json.dumps({"error": "Valid AETHER profile token required."})
+
+    try:
+        result = core_create_oauth_pairing_challenge(profile["user_id"])
+        return json.dumps(result, ensure_ascii=False)
+    except ValueError as exc:
+        return json.dumps({"error": str(exc)}, ensure_ascii=False)
+
+
+@mcp.tool()
+def redeem_oauth_pairing_challenge(challenge: str, ctx: Context) -> str:
+    """Redeem a pairing challenge using the verified OAuth identity on this request."""
+    try:
+        request = ctx.request_context.request
+        identity = request.scope.get("state", {}).get("aether_oauth_identity")
+    except (AttributeError, RuntimeError):
+        identity = None
+
+    if not isinstance(identity, dict):
+        return json.dumps({"error": "A verified Neon OAuth session is required."})
+
+    try:
+        result = core_redeem_oauth_pairing_challenge(
+            identity.get("iss", ""),
+            identity.get("sub", ""),
+            challenge,
         )
         return json.dumps(result, ensure_ascii=False)
     except ValueError as exc:
