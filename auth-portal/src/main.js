@@ -65,12 +65,11 @@ function mountPortal(card, page = "login") {
   hero.append(el("p", "YOUR UNIVERSE. YOUR AI.", "hero-kicker"));
   hero.append(el("h2", "Dream beyond limits.\nBuild with AETHER.", "hero-title"));
   hero.append(el("p", "One intelligent companion for your ideas, everyday tasks and next big move.", "hero-copy"));
-  const orbit = el("div", undefined, "orbit-art");
-  orbit.setAttribute("aria-hidden", "true");
-  orbit.append(el("div", undefined, "orbit orbit-one"), el("div", undefined, "orbit orbit-two"), el("div", undefined, "planet"));
-  const logo = el("div", "A", "aether-orb-logo");
-  orbit.append(logo);
-  hero.append(orbit);
+  const logoLockup = el("div", undefined, "hero-logo-lockup");
+  logoLockup.setAttribute("aria-label", "AETHER AI");
+  logoLockup.append(el("span", "✦", "hero-logo-symbol"), el("span", "AETHER", "hero-logo-name"), el("span", "AI", "hero-logo-ai"));
+  hero.append(logoLockup);
+  hero.append(el("p", "Explore · Learn · Create · Grow", "hero-tagline"));
 
   const features = el("div", undefined, "feature-grid");
   features.id = "features";
