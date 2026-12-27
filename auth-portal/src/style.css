@@ -1,4 +1,4 @@
-@import url("https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Space+Grotesk:wght@400;500;600;700&display=swap");
+@import url("https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Space+Grotesk:wght@400;500;600;700&family=Exo+2:wght@400;500;600;700;800&display=swap");
 
 :root {
   color-scheme: dark;
@@ -130,3 +130,33 @@ button:disabled { opacity: .55; cursor: wait; }
   html { scroll-behavior: auto; }
   *, *::before, *::after { transition-duration: .01ms !important; }
 }
+
+
+/* AETHER Master Cosmic Identity — Galaxy Deep Space + Cosmic Horizon */
+@import url("https://fonts.googleapis.com/css2?family=Exo+2:wght@400;500;600;700;800&display=swap");
+:root { font-family: "Exo 2", ui-sans-serif, system-ui, sans-serif; }
+body {
+  background:
+    radial-gradient(ellipse 38% 28% at 50% 4%, rgba(109,73,255,.44), transparent 78%),
+    radial-gradient(ellipse 55% 38% at 48% 19%, rgba(0,150,255,.34), transparent 75%),
+    radial-gradient(ellipse 60% 35% at 90% 44%, rgba(119,42,190,.30), transparent 78%),
+    radial-gradient(ellipse 85% 18% at 50% 100%, rgba(16,139,255,.60), transparent 75%),
+    radial-gradient(ellipse 70% 12% at 50% 103%, rgba(255,173,106,.26), transparent 74%),
+    linear-gradient(180deg,#020515 0%,#080d2b 52%,#03091b 100%);
+  background-attachment: fixed;
+}
+body::after {
+  background:
+    radial-gradient(ellipse 76% 12% at 50% 100%, rgba(60,190,255,.42), transparent 70%),
+    radial-gradient(ellipse 52% 7% at 50% 100%, rgba(255,180,120,.22), transparent 72%),
+    linear-gradient(115deg, transparent 25%, rgba(65,129,255,.045) 48%, transparent 68%);
+}
+.hero-logo-lockup { display:flex; align-items:center; justify-content:center; gap:10px; margin:28px auto 6px; width:max-content; max-width:100%; }
+.hero-logo-symbol { font-size:clamp(2.4rem,5vw,4rem); line-height:1; color:#70e7ff; filter:drop-shadow(0 0 16px rgba(77,213,255,.9)); }
+.hero-logo-name { font:700 clamp(2rem,5vw,3.4rem)/1 "Exo 2",sans-serif; letter-spacing:.055em; color:#f5f8ff; text-shadow:0 0 24px rgba(73,160,255,.3); }
+.hero-logo-ai { font:800 clamp(2rem,5vw,3.4rem)/1 "Exo 2",sans-serif; letter-spacing:.025em; background:linear-gradient(110deg,#20e6ff,#a855f7 80%); -webkit-background-clip:text; background-clip:text; color:transparent; }
+.hero-tagline { margin:0 auto 22px; text-align:center; color:#c7d7ff; letter-spacing:.16em; font-size:.82rem; text-shadow:0 0 15px rgba(112,231,255,.3); }
+.hero-title { font-family:"Exo 2",sans-serif; }
+h1,h2,.brand { font-family:"Exo 2",sans-serif; }
+.glass-panel { background:linear-gradient(145deg,rgba(8,17,47,.88),rgba(12,13,39,.82)); border-color:rgba(112,205,255,.34); box-shadow:0 28px 90px rgba(0,0,0,.48),inset 0 1px rgba(255,255,255,.07),0 0 55px rgba(74,120,255,.16); }
+@media (max-width:560px) { .hero-logo-lockup { margin-top:18px; gap:7px; } .hero-logo-symbol { font-size:2.2rem; } .hero-logo-name,.hero-logo-ai { font-size:clamp(1.55rem,8vw,2.2rem); } .hero-tagline { font-size:.68rem; letter-spacing:.10em; margin-bottom:16px; } }
