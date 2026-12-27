@@ -178,6 +178,57 @@ class OAuthASGIMiddlewareIntegrationTests(unittest.IsolatedAsyncioTestCase):
             [header[:1] for header in start.get("headers", [])],
         )
 
+    async def test_missing_authorization_header_logs_redacted_reason(self):
+        async def downstream(scope, receive, send):
+            self.fail("unauthenticated request must not be dispatched")
+
+        sent = []
+        async def send(message):
+            sent.append(message)
+
+        middleware = server.BearerAuthMiddleware(downstream)
+        scope = {"type": "http", "path": "/mcp", "headers": [], "state": {}}
+
+        with patch.dict("os.environ", {"MCP_API_TOKEN": ""}), \
+             self.assertLogs("aether.oauth", level="WARNING") as captured:
+            await middleware(scope, None, send)
+
+        self.assertIn("reason=missing_authorization_header", captured.output[0])
+        self.assertNotIn("Bearer ", captured.output[0])
+        start = next(message for message in sent if message["type"] == "http.response.start")
+        self.assertEqual(start["status"], 401)
+
+    async def test_invalid_bearer_logs_only_verification_reason_code(self):
+        async def downstream(scope, receive, send):
+            self.fail("invalid bearer must not be dispatched")
+
+        sent = []
+        async def send(message):
+            sent.append(message)
+
+        middleware = server.BearerAuthMiddleware(downstream)
+        scope = {
+            "type": "http",
+            "path": "/mcp",
+            "headers": [(b"authorization", b"Bearer do-not-log-this-token")],
+            "state": {},
+        }
+
+        with patch.dict("os.environ", {"MCP_API_TOKEN": ""}), \
+             patch.object(
+                 server, "verify_access_token",
+                 side_effect=server.OAuthVerificationError(
+                     "signature rejected", "jwt_signature_invalid"
+                 ),
+             ), \
+             self.assertLogs("aether.oauth", level="WARNING") as captured:
+            await middleware(scope, None, send)
+
+        self.assertIn("reason=jwt_signature_invalid", captured.output[0])
+        self.assertNotIn("do-not-log-this-token", captured.output[0])
+        start = next(message for message in sent if message["type"] == "http.response.start")
+        self.assertEqual(start["status"], 401)
+
     async def test_legacy_mcp_bearer_remains_supported(self):
         dispatched = []
 
