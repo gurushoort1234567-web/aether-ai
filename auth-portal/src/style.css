@@ -49,7 +49,7 @@ body::after {
 #app { position: relative; z-index: 1; width: 100%; min-height: 100vh; }
 .portal-shell { width: min(1240px, 100% - 56px); min-height: 100vh; margin: 0 auto; display: flex; flex-direction: column; }
 .topbar { height: 82px; display: flex; align-items: center; gap: 32px; border-bottom: 1px solid rgba(157, 190, 255, .12); }
-.brand { display: inline-flex; align-items: center; gap: 9px; color: #f5f8ff; text-decoration: none; font: 700 1.04rem "Space Grotesk", sans-serif; letter-spacing: .13em; }
+.brand { display: inline-flex; align-items: center; gap: 9px; color: #f5f8ff; text-decoration: none; font: 700 1.04rem "Exo 2", sans-serif; letter-spacing: .13em; }
 .brand-mark { color: var(--cyan); font-size: 1.65rem; filter: drop-shadow(0 0 10px rgba(112,231,255,.9)); }
 .brand-ai { color: var(--cyan); font-size: .72rem; letter-spacing: .22em; }
 .top-nav { display: flex; gap: 30px; margin-left: auto; }
