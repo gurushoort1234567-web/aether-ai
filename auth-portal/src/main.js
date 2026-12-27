@@ -28,7 +28,13 @@ function isSignedIn(result) {
 }
 
 async function continueAuthorization(auth) {
-  await auth.oauth2.continue({ selected: true });
+  return auth.oauth2.continue({ selected: true });
+}
+
+function isExpiredOAuthRequest(error) {
+  return error?.status === 400 ||
+    error?.statusCode === 400 ||
+    error?.response?.status === 400;
 }
 
 function buildCard(title, subtitle) {
@@ -126,8 +132,12 @@ async function renderLogin(auth) {
         await continueAuthorization(auth);
         return;
       }
-    } catch {
-      // An absent or expired session falls through to sign-in.
+    } catch (error) {
+      if (isExpiredOAuthRequest(error)) {
+        showMessage("This sign-in link has expired. Return to your MCP app and start the connection again.", "error");
+        return;
+      }
+      // Network/session errors fall through to the sign-in form.
     }
   }
 
