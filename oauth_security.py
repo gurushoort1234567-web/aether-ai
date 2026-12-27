@@ -129,6 +129,12 @@ def verify_access_token(
     except jwt.PyJWTError as exc:
         raise OAuthVerificationError("Bearer token claims or signature are invalid.") from exc
 
+    # PyJWT accepts an audience list containing the requested value. AETHER
+    # requires the resource to be the sole audience to avoid token confusion.
+    audience = claims.get("aud")
+    if audience not in (config["audience"], [config["audience"]]):
+        raise OAuthVerificationError("Token audience is not the exact MCP resource.")
+
     subject = claims.get("sub")
     if not isinstance(subject, str) or not subject.strip() or len(subject) > 255:
         raise OAuthVerificationError("Token subject is invalid.")
