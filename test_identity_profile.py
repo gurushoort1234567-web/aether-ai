@@ -8,6 +8,7 @@ from agent_core import (
     authenticate_profile,
     get_profile,
     update_profile,
+    rotate_profile_token,
 )
 
 
@@ -99,6 +100,33 @@ class IdentityProfileTests(unittest.TestCase):
         profile = create_profile("Whitespace Test", self.db)
         result = update_profile(profile["user_id"], user_nickname="  Captain   Nova  ", db_path=self.db)
         self.assertEqual(result["user_nickname"], "Captain Nova")
+
+
+    def test_token_rotation_invalidates_previous_token(self):
+        created = create_profile("Rotation Test", self.db)
+
+        rotated = rotate_profile_token(created["user_id"], self.db)
+
+        self.assertTrue(rotated["token_rotated"])
+        self.assertTrue(rotated["previous_token_revoked"])
+        self.assertNotEqual(created["access_token"], rotated["access_token"])
+        self.assertIsNone(authenticate_profile(created["access_token"], self.db))
+        profile = authenticate_profile(rotated["access_token"], self.db)
+        self.assertEqual(profile["user_id"], created["user_id"])
+        self.assertEqual(profile["role"], "user")
+
+    def test_rotated_raw_token_is_not_stored(self):
+        created = create_profile("Rotation Storage Test", self.db)
+        rotated = rotate_profile_token(created["user_id"], self.db)
+
+        with sqlite3.connect(self.db) as conn:
+            rows = conn.execute("SELECT * FROM users").fetchall()
+
+        self.assertNotIn(rotated["access_token"], repr(rows))
+
+    def test_rotation_rejects_unknown_profile(self):
+        with self.assertRaisesRegex(ValueError, "profile not found"):
+            rotate_profile_token("missing-profile", self.db)
 
     def test_invalid_token_is_rejected(self):
         self.assertIsNone(authenticate_profile("invalid-token", self.db))
