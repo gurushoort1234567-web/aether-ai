@@ -162,6 +162,7 @@ from agent_core import (
     redeem_oauth_pairing_challenge as core_redeem_oauth_pairing_challenge,
     get_oauth_linked_profile,
     bootstrap_first_admin as core_bootstrap_first_admin,
+    rotate_profile_token as core_rotate_profile_token,
     cancel_task as core_cancel_task,
     get_task_history as core_get_task_history,
     create_profile_as_admin as core_create_profile_as_admin,
@@ -399,6 +400,23 @@ def admin_bootstrap_first_admin(display_name: str, ctx: Context) -> str:
             display_name,
             bootstrap_secret,
         )
+        return json.dumps(result, ensure_ascii=False)
+    except ValueError as exc:
+        return json.dumps({"error": str(exc)}, ensure_ascii=False)
+
+
+@mcp.tool()
+def rotate_profile_token(ctx: Context) -> str:
+    """Rotate the authenticated profile token and revoke the previous token immediately.
+
+    The new raw token is returned once and is never stored in plaintext.
+    """
+    profile = _authenticated_profile(ctx)
+    if profile is None:
+        return json.dumps({"error": "Valid profile token required."})
+
+    try:
+        result = core_rotate_profile_token(profile["user_id"])
         return json.dumps(result, ensure_ascii=False)
     except ValueError as exc:
         return json.dumps({"error": str(exc)}, ensure_ascii=False)
