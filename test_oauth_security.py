@@ -108,6 +108,79 @@ class OAuthSecurityTests(unittest.TestCase):
             with self.assertRaises(OAuthVerificationError):
                 verify_access_token("signed.jwt", self.settings, FakeCache())
 
+    def _verify_with_mocked_claims(self, claims):
+        fake_jwk = MagicMock()
+        fake_jwk.key = MagicMock()
+        with patch("oauth_security.jwt.get_unverified_header", return_value={"alg": "EdDSA", "kid": "key-1"}), \\
+             patch("oauth_security.jwt.PyJWK.from_dict", return_value=fake_jwk), \\
+             patch("oauth_security.jwt.decode", return_value=claims):
+            return verify_access_token("signed.jwt", self.settings, FakeCache())
+
+    def test_accepts_neon_userinfo_as_only_secondary_audience(self):
+        claims = {
+            "iss": self.settings["issuer"],
+            "aud": [
+                self.settings["audience"],
+                self.settings["issuer"] + "/oauth2/userinfo",
+            ],
+            "sub": "neon-subject-123",
+            "iat": 1900000000,
+            "exp": 1900003600,
+        }
+        result = self._verify_with_mocked_claims(claims)
+        self.assertEqual(result["sub"], "neon-subject-123")
+
+    def test_accepts_single_item_audience_list(self):
+        claims = {
+            "iss": self.settings["issuer"],
+            "aud": [self.settings["audience"]],
+            "sub": "neon-subject-123",
+            "iat": 1900000000,
+            "exp": 1900003600,
+        }
+        self.assertEqual(self._verify_with_mocked_claims(claims)["sub"], "neon-subject-123")
+
+    def test_rejects_untrusted_secondary_audience(self):
+        claims = {
+            "iss": self.settings["issuer"],
+            "aud": [self.settings["audience"], "https://unexpected.example/userinfo"],
+            "sub": "neon-subject-123",
+            "iat": 1900000000,
+            "exp": 1900003600,
+        }
+        with self.assertRaises(OAuthVerificationError) as caught:
+            self._verify_with_mocked_claims(claims)
+        self.assertEqual(caught.exception.reason_code, "jwt_audience_not_exact")
+
+    def test_rejects_audience_list_without_mcp_resource(self):
+        claims = {
+            "iss": self.settings["issuer"],
+            "aud": [self.settings["issuer"] + "/oauth2/userinfo"],
+            "sub": "neon-subject-123",
+            "iat": 1900000000,
+            "exp": 1900003600,
+        }
+        with self.assertRaises(OAuthVerificationError) as caught:
+            self._verify_with_mocked_claims(claims)
+        self.assertEqual(caught.exception.reason_code, "jwt_audience_not_exact")
+
+    def test_rejects_duplicate_or_non_string_audience_entries(self):
+        base = {
+            "iss": self.settings["issuer"],
+            "sub": "neon-subject-123",
+            "iat": 1900000000,
+            "exp": 1900003600,
+        }
+        invalid_audiences = [
+            [self.settings["audience"], self.settings["audience"]],
+            [self.settings["audience"], None],
+            [],
+        ]
+        for audience in invalid_audiences:
+            with self.subTest(audience=audience):
+                with self.assertRaises(OAuthVerificationError):
+                    self._verify_with_mocked_claims({**base, "aud": audience})
+
     def test_rejects_empty_subject_even_after_decode(self):
         fake_jwk = MagicMock()
         fake_jwk.key = MagicMock()
