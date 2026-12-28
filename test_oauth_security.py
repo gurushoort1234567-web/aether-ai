@@ -111,8 +111,8 @@ class OAuthSecurityTests(unittest.TestCase):
     def _verify_with_mocked_claims(self, claims):
         fake_jwk = MagicMock()
         fake_jwk.key = MagicMock()
-        with patch("oauth_security.jwt.get_unverified_header", return_value={"alg": "EdDSA", "kid": "key-1"}), \\
-             patch("oauth_security.jwt.PyJWK.from_dict", return_value=fake_jwk), \\
+        with patch("oauth_security.jwt.get_unverified_header", return_value={"alg": "EdDSA", "kid": "key-1"}), \
+             patch("oauth_security.jwt.PyJWK.from_dict", return_value=fake_jwk), \
              patch("oauth_security.jwt.decode", return_value=claims):
             return verify_access_token("signed.jwt", self.settings, FakeCache())
 
