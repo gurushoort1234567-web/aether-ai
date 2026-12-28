@@ -1079,6 +1079,46 @@ def bootstrap_first_admin(
     }
 
 
+
+def rotate_profile_token(
+    user_id: str,
+    db_path: str | None = None,
+) -> dict[str, Any]:
+    """Rotate one profile credential and immediately invalidate its previous token."""
+    import hashlib
+    import secrets
+
+    if not isinstance(user_id, str) or not user_id.strip():
+        raise ValueError("An authenticated user profile is required.")
+
+    access_token = secrets.token_urlsafe(32)
+    token_hash = hashlib.sha256(access_token.encode("utf-8")).hexdigest()
+    now = _now()
+
+    with _connect(db_path) as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        profile = conn.execute(
+            "SELECT user_id, role FROM users WHERE user_id = ?",
+            (user_id,),
+        ).fetchone()
+        if profile is None:
+            raise ValueError("Authenticated user profile not found.")
+
+        conn.execute(
+            "UPDATE users SET token_hash = ?, updated_at = ? WHERE user_id = ?",
+            (token_hash, now, user_id),
+        )
+
+    return {
+        "user_id": user_id,
+        "role": profile["role"],
+        "token_rotated": True,
+        "previous_token_revoked": True,
+        "access_token": access_token,
+        "note": "Save this new token securely. The previous profile token is no longer valid.",
+    }
+
+
 def create_profile_as_admin(
     display_name: str,
     actor_user_id: str,
