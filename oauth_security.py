@@ -153,6 +153,24 @@ def verify_access_token(
     # requires the resource to be the sole audience to avoid token confusion.
     audience = claims.get("aud")
     if audience not in (config["audience"], [config["audience"]]):
+        # Diagnostic only: log the audience claim shape/value, never the JWT,
+        # subject, or any other token claims. Keep values bounded and single-line.
+        if isinstance(audience, str):
+            diagnostic_audience = audience[:512].replace("\\r", " ").replace("\\n", " ")
+        elif isinstance(audience, list):
+            diagnostic_audience = [
+                item[:512].replace("\\r", " ").replace("\\n", " ")
+                for item in audience
+                if isinstance(item, str)
+            ][:8]
+        else:
+            diagnostic_audience = "<non-string>"
+        logger.warning(
+            "oauth_audience_diagnostic expected=%s actual_type=%s actual=%s",
+            config["audience"],
+            type(audience).__name__,
+            diagnostic_audience,
+        )
         raise OAuthVerificationError("Token audience is not the exact MCP resource.", "jwt_audience_not_exact")
 
     subject = claims.get("sub")
