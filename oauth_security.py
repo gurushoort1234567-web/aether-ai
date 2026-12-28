@@ -149,12 +149,29 @@ def verify_access_token(
     except (TypeError, ValueError) as exc:
         raise OAuthVerificationError("Bearer token signing key is invalid.", "jwks_signing_key_invalid") from exc
 
-    # PyJWT accepts an audience list containing the requested value. AETHER
-    # requires the resource to be the sole audience to avoid token confusion.
+    # Neon may issue an access token for both the AETHER MCP resource and
+    # its own OIDC userinfo endpoint. Accept only that known pair; never allow
+    # arbitrary additional audiences. PyJWT above independently requires the
+    # configured AETHER resource audience to be present.
     audience = claims.get("aud")
-    if audience not in (config["audience"], [config["audience"]]):
-        # Diagnostic only: log the audience claim shape/value, never the JWT,
-        # subject, or any other token claims. Keep values bounded and single-line.
+    expected_resource = config["audience"]
+    expected_userinfo = config["issuer"].rstrip("/") + "/oauth2/userinfo"
+    if isinstance(audience, str):
+        valid_audience = audience == expected_resource
+    elif isinstance(audience, list):
+        valid_audience = (
+            all(isinstance(item, str) and item for item in audience)
+            and len(audience) in (1, 2)
+            and len(set(audience)) == len(audience)
+            and expected_resource in audience
+            and all(item in (expected_resource, expected_userinfo) for item in audience)
+        )
+    else:
+        valid_audience = False
+
+    if not valid_audience:
+        # Diagnostic only: log bounded audience values, never the JWT,
+        # subject, or any other token claims.
         if isinstance(audience, str):
             diagnostic_audience = audience[:512].replace("\\r", " ").replace("\\n", " ")
         elif isinstance(audience, list):
@@ -167,11 +184,11 @@ def verify_access_token(
             diagnostic_audience = "<non-string>"
         logger.warning(
             "oauth_audience_diagnostic expected=%s actual_type=%s actual=%s",
-            config["audience"],
+            expected_resource,
             type(audience).__name__,
             diagnostic_audience,
         )
-        raise OAuthVerificationError("Token audience is not the exact MCP resource.", "jwt_audience_not_exact")
+        raise OAuthVerificationError("Token audience is not an allowed MCP resource audience.", "jwt_audience_not_exact")
 
     subject = claims.get("sub")
     if not isinstance(subject, str) or not subject.strip() or len(subject) > 255:
