@@ -1080,6 +1080,51 @@ def bootstrap_first_admin(
 
 
 
+
+def recover_existing_admin_token(
+    bootstrap_secret: str,
+    db_path: str | None = None,
+) -> dict[str, Any]:
+    """Rotate the sole existing admin token using the protected bootstrap secret."""
+    import hashlib
+    import secrets
+
+    expected = os.environ.get("AETHER_ADMIN_BOOTSTRAP_SECRET", "")
+    if (
+        not expected
+        or not isinstance(bootstrap_secret, str)
+        or not bootstrap_secret
+        or not secrets.compare_digest(expected, bootstrap_secret)
+    ):
+        raise ValueError("Invalid or missing admin bootstrap secret.")
+
+    access_token = secrets.token_urlsafe(32)
+    token_hash = hashlib.sha256(access_token.encode("utf-8")).hexdigest()
+    now = _now()
+    with _connect(db_path) as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        admins = conn.execute(
+            "SELECT user_id, display_name, role FROM users WHERE role = 'admin'"
+        ).fetchall()
+        if len(admins) != 1:
+            raise ValueError("Recovery requires exactly one existing admin profile.")
+        admin = admins[0]
+        conn.execute(
+            "UPDATE users SET token_hash = ?, updated_at = ? WHERE user_id = ?",
+            (token_hash, now, admin["user_id"]),
+        )
+
+    return {
+        "user_id": admin["user_id"],
+        "display_name": admin["display_name"],
+        "role": "admin",
+        "token_rotated": True,
+        "previous_token_revoked": True,
+        "access_token": access_token,
+        "note": "Existing admin identity preserved. Save this new token securely; it is shown only once.",
+    }
+
+
 def rotate_profile_token(
     user_id: str,
     db_path: str | None = None,
