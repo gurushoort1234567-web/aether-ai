@@ -1,6 +1,7 @@
 import sqlite3
 import tempfile
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 
 from agent_core import (
@@ -9,6 +10,8 @@ from agent_core import (
     get_profile,
     update_profile,
     rotate_profile_token,
+    bootstrap_first_admin,
+    recover_existing_admin_token,
 )
 
 
@@ -130,6 +133,32 @@ class IdentityProfileTests(unittest.TestCase):
 
     def test_invalid_token_is_rejected(self):
         self.assertIsNone(authenticate_profile("invalid-token", self.db))
+
+
+    def test_admin_recovery_preserves_existing_identity_and_revokes_old_token(self):
+        secret = "test-bootstrap-secret"
+        with patch.dict("os.environ", {"AETHER_ADMIN_BOOTSTRAP_SECRET": secret}):
+            admin = bootstrap_first_admin("Original Admin", secret, self.db)
+            recovered = recover_existing_admin_token(secret, self.db)
+        self.assertEqual(recovered["user_id"], admin["user_id"])
+        self.assertEqual(recovered["role"], "admin")
+        self.assertTrue(recovered["token_rotated"])
+        self.assertTrue(recovered["previous_token_revoked"])
+        self.assertIsNone(authenticate_profile(admin["access_token"], self.db))
+        profile = authenticate_profile(recovered["access_token"], self.db)
+        self.assertEqual(profile["user_id"], admin["user_id"])
+        self.assertEqual(profile["role"], "admin")
+
+    def test_admin_recovery_rejects_wrong_bootstrap_secret(self):
+        with patch.dict("os.environ", {"AETHER_ADMIN_BOOTSTRAP_SECRET": "correct-secret"}):
+            with self.assertRaisesRegex(ValueError, "Invalid or missing"):
+                recover_existing_admin_token("wrong-secret", self.db)
+
+    def test_admin_recovery_requires_exactly_one_existing_admin(self):
+        with patch.dict("os.environ", {"AETHER_ADMIN_BOOTSTRAP_SECRET": "correct-secret"}):
+            with self.assertRaisesRegex(ValueError, "exactly one existing admin"):
+                recover_existing_admin_token("correct-secret", self.db)
+
 
 
 if __name__ == "__main__":
