@@ -2,7 +2,7 @@ name: Python Package
 
 on:
   push:
-    branches: [main, feature/aether-ai-52-tools, feature/safety-control-audit-history, feature/oauth-resource-server-staging, debug/oauth-audience-diagnostic, feature/admin-token-rotation, feature/pairing-safe-error-logging]
+    branches: [main, feature/aether-ai-52-tools, feature/safety-control-audit-history, feature/oauth-resource-server-staging, debug/oauth-audience-diagnostic, feature/admin-token-rotation, feature/pairing-safe-error-logging, feature/admin-token-recovery]
   pull_request:
     branches: [main]
   workflow_dispatch:
