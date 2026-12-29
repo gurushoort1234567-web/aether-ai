@@ -131,5 +131,35 @@ class AdminMCPTests(unittest.TestCase):
         )
 
 
+    @patch("server.authenticate_profile", return_value={"user_id": "admin-user-789", "role": "admin"})
+    @patch("server.core_create_oauth_pairing_challenge", side_effect=RuntimeError("do-not-log-this-secret"))
+    @patch("server.logger.error")
+    def test_pairing_unexpected_failure_returns_safe_error_and_logs_stack_frames(
+        self, mock_log, mock_create, mock_authenticate
+    ):
+        self.ctx.request_context.request.headers = {
+            "X-AETHER-Profile-Token": "test-profile-token"
+        }
+        self.ctx.request_context.request.scope = {"state": {}}
+
+        result = json.loads(
+            server.create_oauth_pairing_challenge(self.ctx)
+        )
+
+        self.assertEqual(
+            result["error"],
+            "Pairing challenge could not be created. Check server logs using the request timestamp.",
+        )
+        mock_authenticate.assert_called_once_with("test-profile-token")
+        mock_create.assert_called_once_with("admin-user-789")
+        mock_log.assert_called_once()
+        log_message = repr(mock_log.call_args)
+        self.assertIn("RuntimeError", log_message)
+        self.assertIn("traceback=", log_message)
+        self.assertNotIn("do-not-log-this-secret", log_message)
+        self.assertNotIn("test-profile-token", log_message)
+        self.assertNotIn("admin-user-789", log_message)
+
+
 if __name__ == "__main__":
     unittest.main()
