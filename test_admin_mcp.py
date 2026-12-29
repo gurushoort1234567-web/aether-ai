@@ -161,5 +161,25 @@ class AdminMCPTests(unittest.TestCase):
         self.assertNotIn("admin-user-789", log_message)
 
 
+    @patch("server.authenticate_profile", return_value={"user_id": "admin-user-790", "role": "admin"})
+    @patch("server.core_create_oauth_pairing_challenge", side_effect=ValueError("Invalid profile"))
+    @patch("server.logger.error")
+    def test_pairing_validation_error_remains_user_safe_without_exception_logging(
+        self, mock_log, mock_create, mock_authenticate
+    ):
+        self.ctx.request_context.request.headers = {
+            "X-AETHER-Profile-Token": "test-profile-token"
+        }
+        self.ctx.request_context.request.scope = {"state": {}}
+
+        result = json.loads(
+            server.create_oauth_pairing_challenge(self.ctx)
+        )
+
+        self.assertEqual(result, {"error": "Invalid profile"})
+        mock_create.assert_called_once_with("admin-user-790")
+        mock_log.assert_not_called()
+
+
 if __name__ == "__main__":
     unittest.main()
