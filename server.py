@@ -442,6 +442,19 @@ def create_oauth_pairing_challenge(ctx: Context) -> str:
         return json.dumps(result, ensure_ascii=False)
     except ValueError as exc:
         return json.dumps({"error": str(exc)}, ensure_ascii=False)
+    except Exception as exc:
+        # Log only the exception class and stack frames. Avoid exception text,
+        # request headers, OAuth identity values, and the one-time challenge.
+        import traceback
+
+        logger.error(
+            "oauth_pairing_challenge_failed error_type=%s traceback=%s",
+            type(exc).__name__,
+            "".join(traceback.format_tb(exc.__traceback__)),
+        )
+        return json.dumps({
+            "error": "Pairing challenge could not be created. Check server logs using the request timestamp."
+        }, ensure_ascii=False)
 
 
 @mcp.tool()
