@@ -181,5 +181,93 @@ class AdminMCPTests(unittest.TestCase):
         mock_log.assert_not_called()
 
 
+    def test_recovery_is_disabled_unless_staging_flag_is_enabled(self):
+        self.ctx.request_context.request.headers = {
+            "X-AETHER-Admin-Bootstrap-Secret": "test-bootstrap-secret"
+        }
+        self.ctx.request_context.request.scope = {"state": {}}
+        with patch.dict("os.environ", {
+            "AETHER_DEPLOYMENT_ENV": "production",
+            "AETHER_ADMIN_TOKEN_RECOVERY_ENABLED": "true",
+        }), patch("server.core_recover_existing_admin_token") as mock_recover:
+            result = json.loads(
+                server.admin_recover_existing_profile_token(self.ctx)
+            )
+        self.assertIn("disabled", result["error"].lower())
+        mock_recover.assert_not_called()
+
+    def test_recovery_requires_protected_header(self):
+        self.ctx.request_context.request.headers = {}
+        self.ctx.request_context.request.scope = {"state": {}}
+        with patch.dict("os.environ", {
+            "AETHER_DEPLOYMENT_ENV": "staging",
+            "AETHER_ADMIN_TOKEN_RECOVERY_ENABLED": "true",
+        }), patch("server.core_recover_existing_admin_token") as mock_recover:
+            result = json.loads(
+                server.admin_recover_existing_profile_token(self.ctx)
+            )
+        self.assertIn("header", result["error"].lower())
+        mock_recover.assert_not_called()
+
+    def test_recovery_rejects_oauth_session(self):
+        self.ctx.request_context.request.headers = {
+            "X-AETHER-Admin-Bootstrap-Secret": "test-bootstrap-secret"
+        }
+        self.ctx.request_context.request.scope = {
+            "state": {"aether_oauth_identity": {"iss": "issuer", "sub": "subject"}}
+        }
+        with patch.dict("os.environ", {
+            "AETHER_DEPLOYMENT_ENV": "staging",
+            "AETHER_ADMIN_TOKEN_RECOVERY_ENABLED": "true",
+        }), patch("server.core_recover_existing_admin_token") as mock_recover:
+            result = json.loads(
+                server.admin_recover_existing_profile_token(self.ctx)
+            )
+        self.assertIn("legacy", result["error"].lower())
+        mock_recover.assert_not_called()
+
+    def test_recovery_passes_bootstrap_secret_from_header_only(self):
+        self.ctx.request_context.request.headers = {
+            "X-AETHER-Admin-Bootstrap-Secret": "test-bootstrap-secret"
+        }
+        self.ctx.request_context.request.scope = {"state": {}}
+        expected = {
+            "user_id": "existing-admin",
+            "role": "admin",
+            "token_rotated": True,
+            "previous_token_revoked": True,
+            "access_token": "one-time-new-token",
+        }
+        with patch.dict("os.environ", {
+            "AETHER_DEPLOYMENT_ENV": "staging",
+            "AETHER_ADMIN_TOKEN_RECOVERY_ENABLED": "true",
+        }), patch(
+            "server.core_recover_existing_admin_token",
+            return_value=expected,
+        ) as mock_recover:
+            result = json.loads(
+                server.admin_recover_existing_profile_token(self.ctx)
+            )
+        self.assertEqual(result, expected)
+        mock_recover.assert_called_once_with("test-bootstrap-secret")
+
+    def test_recovery_handles_invalid_bootstrap_secret(self):
+        self.ctx.request_context.request.headers = {
+            "X-AETHER-Admin-Bootstrap-Secret": "wrong-secret"
+        }
+        self.ctx.request_context.request.scope = {"state": {}}
+        with patch.dict("os.environ", {
+            "AETHER_DEPLOYMENT_ENV": "staging",
+            "AETHER_ADMIN_TOKEN_RECOVERY_ENABLED": "true",
+        }), patch(
+            "server.core_recover_existing_admin_token",
+            side_effect=ValueError("Invalid or missing admin bootstrap secret."),
+        ):
+            result = json.loads(
+                server.admin_recover_existing_profile_token(self.ctx)
+            )
+        self.assertIn("Invalid or missing", result["error"])
+
+
 if __name__ == "__main__":
     unittest.main()
