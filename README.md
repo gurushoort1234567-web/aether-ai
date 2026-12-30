@@ -65,3 +65,14 @@ The feature branch registers all 62 tools (10 existing core tools plus 52 new to
 ```bash
 python -m unittest -v
 ```
+
+## Private Neon Object Storage (Staging integration in progress)
+
+AETHER's storage adapter uses Neon Object Storage through its S3-compatible API and Python's `boto3` client. Configure these environment variables in the target AETHER service (never commit them):
+
+- `AETHER_STORAGE_BUCKET` — private bucket name (Staging test bucket: `uploads`).
+- `AWS_ENDPOINT_URL_S3` — branch-specific Neon S3 endpoint.
+- `AWS_REGION` — branch region.
+- `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` — branch-scoped Neon credentials.
+
+The adapter stores file bytes in the private bucket and owner-scoped metadata (object key, filename, content type, byte count, SHA-256, creation time) in PostgreSQL/SQLite. MCP access is profile-scoped; download links are short-lived (60–3600 seconds). Uploads are capped at 10 MiB. No delete tool is exposed in this first iteration. The Staging bucket has been independently tested with a real upload, listing, and read-back; application credentials and live MCP upload calls still require Staging configuration and verification.
