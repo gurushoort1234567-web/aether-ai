@@ -269,5 +269,42 @@ class AdminMCPTests(unittest.TestCase):
         self.assertIn("Invalid or missing", result["error"])
 
 
+    def test_client_token_recovery_requires_staging_and_both_headers(self):
+        self.ctx.request_context.request.headers = {
+            "X-AETHER-Admin-Bootstrap-Secret": "test-bootstrap-secret",
+            "X-AETHER-Admin-Recovery-New-Token": "locally-generated-test-token-0123456789",
+        }
+        self.ctx.request_context.request.scope = {"state": {}}
+        with patch.dict("os.environ", {
+            "AETHER_DEPLOYMENT_ENV": "staging",
+            "AETHER_ADMIN_TOKEN_RECOVERY_ENABLED": "true",
+        }), patch("server.core_set_existing_admin_token", return_value={
+            "role": "admin", "token_set": True, "previous_token_revoked": True,
+            "retry_safe": True,
+        }) as mock_set:
+            result = json.loads(server.admin_set_existing_profile_token(self.ctx))
+        self.assertTrue(result["token_set"])
+        mock_set.assert_called_once_with(
+            "test-bootstrap-secret", "locally-generated-test-token-0123456789"
+        )
+        self.assertNotIn("access_token", result)
+
+    def test_client_token_recovery_rejects_oauth_session(self):
+        self.ctx.request_context.request.headers = {
+            "X-AETHER-Admin-Bootstrap-Secret": "test-bootstrap-secret",
+            "X-AETHER-Admin-Recovery-New-Token": "locally-generated-test-token-0123456789",
+        }
+        self.ctx.request_context.request.scope = {
+            "state": {"aether_oauth_identity": {"iss": "issuer", "sub": "subject"}}
+        }
+        with patch.dict("os.environ", {
+            "AETHER_DEPLOYMENT_ENV": "staging",
+            "AETHER_ADMIN_TOKEN_RECOVERY_ENABLED": "true",
+        }), patch("server.core_set_existing_admin_token") as mock_set:
+            result = json.loads(server.admin_set_existing_profile_token(self.ctx))
+        self.assertIn("legacy", result["error"].lower())
+        mock_set.assert_not_called()
+
+
 if __name__ == "__main__":
     unittest.main()
