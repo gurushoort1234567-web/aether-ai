@@ -1125,6 +1125,62 @@ def recover_existing_admin_token(
     }
 
 
+
+def set_existing_admin_token(
+    bootstrap_secret: str,
+    access_token: str,
+    db_path: str | None = None,
+) -> dict[str, Any]:
+    """Set a client-generated token on the sole existing admin profile.
+
+    The caller creates and saves the token before this operation. Repeating
+    the same request is safe because the same token hash is written again.
+    """
+    import hashlib
+    import secrets
+
+    expected = os.environ.get("AETHER_ADMIN_BOOTSTRAP_SECRET", "")
+    if (
+        not expected
+        or not isinstance(bootstrap_secret, str)
+        or not bootstrap_secret
+        or not secrets.compare_digest(expected, bootstrap_secret)
+    ):
+        raise ValueError("Invalid or missing admin bootstrap secret.")
+
+    if (
+        not isinstance(access_token, str)
+        or len(access_token) < 32
+        or len(access_token) > 512
+        or access_token.strip() != access_token
+        or any(char.isspace() for char in access_token)
+    ):
+        raise ValueError("Replacement token must be 32-512 non-whitespace characters.")
+
+    token_hash = hashlib.sha256(access_token.encode("utf-8")).hexdigest()
+    now = _now()
+    with _connect(db_path) as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        admins = conn.execute(
+            "SELECT user_id FROM users WHERE role = 'admin'"
+        ).fetchall()
+        if len(admins) != 1:
+            raise ValueError("Recovery requires exactly one existing admin profile.")
+        admin_user_id = admins[0]["user_id"]
+        conn.execute(
+            "UPDATE users SET token_hash = ?, updated_at = ? WHERE user_id = ?",
+            (token_hash, now, admin_user_id),
+        )
+
+    return {
+        "role": "admin",
+        "token_set": True,
+        "previous_token_revoked": True,
+        "retry_safe": True,
+    }
+
+
+
 def rotate_profile_token(
     user_id: str,
     db_path: str | None = None,
