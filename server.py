@@ -443,6 +443,7 @@ def admin_recover_existing_profile_token(ctx: Context) -> str:
     if (
         os.environ.get("AETHER_DEPLOYMENT_ENV", "").strip().lower() != "staging"
         or os.environ.get("AETHER_ADMIN_TOKEN_RECOVERY_ENABLED", "").strip().lower() != "true"
+        or os.environ.get("AETHER_ADMIN_LEGACY_TOKEN_RECOVERY_ENABLED", "").strip().lower() != "true"
     ):
         return json.dumps({"error": "Admin token recovery is disabled for this environment."})
     try:
