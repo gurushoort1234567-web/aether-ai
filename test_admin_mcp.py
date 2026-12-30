@@ -189,6 +189,7 @@ class AdminMCPTests(unittest.TestCase):
         with patch.dict("os.environ", {
             "AETHER_DEPLOYMENT_ENV": "production",
             "AETHER_ADMIN_TOKEN_RECOVERY_ENABLED": "true",
+            "AETHER_ADMIN_LEGACY_TOKEN_RECOVERY_ENABLED": "true",
         }), patch("server.core_recover_existing_admin_token") as mock_recover:
             result = json.loads(
                 server.admin_recover_existing_profile_token(self.ctx)
@@ -202,6 +203,7 @@ class AdminMCPTests(unittest.TestCase):
         with patch.dict("os.environ", {
             "AETHER_DEPLOYMENT_ENV": "staging",
             "AETHER_ADMIN_TOKEN_RECOVERY_ENABLED": "true",
+            "AETHER_ADMIN_LEGACY_TOKEN_RECOVERY_ENABLED": "true",
         }), patch("server.core_recover_existing_admin_token") as mock_recover:
             result = json.loads(
                 server.admin_recover_existing_profile_token(self.ctx)
@@ -219,6 +221,7 @@ class AdminMCPTests(unittest.TestCase):
         with patch.dict("os.environ", {
             "AETHER_DEPLOYMENT_ENV": "staging",
             "AETHER_ADMIN_TOKEN_RECOVERY_ENABLED": "true",
+            "AETHER_ADMIN_LEGACY_TOKEN_RECOVERY_ENABLED": "true",
         }), patch("server.core_recover_existing_admin_token") as mock_recover:
             result = json.loads(
                 server.admin_recover_existing_profile_token(self.ctx)
@@ -241,6 +244,7 @@ class AdminMCPTests(unittest.TestCase):
         with patch.dict("os.environ", {
             "AETHER_DEPLOYMENT_ENV": "staging",
             "AETHER_ADMIN_TOKEN_RECOVERY_ENABLED": "true",
+            "AETHER_ADMIN_LEGACY_TOKEN_RECOVERY_ENABLED": "true",
         }), patch(
             "server.core_recover_existing_admin_token",
             return_value=expected,
@@ -259,6 +263,7 @@ class AdminMCPTests(unittest.TestCase):
         with patch.dict("os.environ", {
             "AETHER_DEPLOYMENT_ENV": "staging",
             "AETHER_ADMIN_TOKEN_RECOVERY_ENABLED": "true",
+            "AETHER_ADMIN_LEGACY_TOKEN_RECOVERY_ENABLED": "true",
         }), patch(
             "server.core_recover_existing_admin_token",
             side_effect=ValueError("Invalid or missing admin bootstrap secret."),
@@ -278,6 +283,7 @@ class AdminMCPTests(unittest.TestCase):
         with patch.dict("os.environ", {
             "AETHER_DEPLOYMENT_ENV": "staging",
             "AETHER_ADMIN_TOKEN_RECOVERY_ENABLED": "true",
+            "AETHER_ADMIN_LEGACY_TOKEN_RECOVERY_ENABLED": "true",
         }), patch("server.core_set_existing_admin_token", return_value={
             "role": "admin", "token_set": True, "previous_token_revoked": True,
             "retry_safe": True,
@@ -300,6 +306,7 @@ class AdminMCPTests(unittest.TestCase):
         with patch.dict("os.environ", {
             "AETHER_DEPLOYMENT_ENV": "staging",
             "AETHER_ADMIN_TOKEN_RECOVERY_ENABLED": "true",
+            "AETHER_ADMIN_LEGACY_TOKEN_RECOVERY_ENABLED": "true",
         }), patch("server.core_set_existing_admin_token") as mock_set:
             result = json.loads(server.admin_set_existing_profile_token(self.ctx))
         self.assertIn("legacy", result["error"].lower())
