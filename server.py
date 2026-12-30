@@ -164,6 +164,7 @@ from agent_core import (
     bootstrap_first_admin as core_bootstrap_first_admin,
     rotate_profile_token as core_rotate_profile_token,
     recover_existing_admin_token as core_recover_existing_admin_token,
+    set_existing_admin_token as core_set_existing_admin_token,
     cancel_task as core_cancel_task,
     get_task_history as core_get_task_history,
     create_profile_as_admin as core_create_profile_as_admin,
@@ -405,6 +406,35 @@ def admin_bootstrap_first_admin(display_name: str, ctx: Context) -> str:
     except ValueError as exc:
         return json.dumps({"error": str(exc)}, ensure_ascii=False)
 
+
+
+@mcp.tool()
+def admin_set_existing_profile_token(ctx: Context) -> str:
+    """Set a locally generated token on the sole existing Admin in Staging.
+
+    Save the replacement token locally before calling. The token is read only
+    from a protected request header and is never returned by this tool.
+    """
+    if (
+        os.environ.get("AETHER_DEPLOYMENT_ENV", "").strip().lower() != "staging"
+        or os.environ.get("AETHER_ADMIN_TOKEN_RECOVERY_ENABLED", "").strip().lower() != "true"
+    ):
+        return json.dumps({"error": "Admin token recovery is disabled for this environment."})
+    try:
+        request = ctx.request_context.request
+        if request.scope.get("state", {}).get("aether_oauth_identity"):
+            return json.dumps({"error": "Use a legacy AETHER MCP session for admin token recovery."})
+        bootstrap_secret = request.headers.get("X-AETHER-Admin-Bootstrap-Secret")
+        access_token = request.headers.get("X-AETHER-Admin-Recovery-New-Token")
+    except (AttributeError, RuntimeError):
+        return json.dumps({"error": "Protected recovery headers required."})
+    if not bootstrap_secret or not access_token:
+        return json.dumps({"error": "Protected recovery headers required."})
+    try:
+        result = core_set_existing_admin_token(bootstrap_secret, access_token)
+        return json.dumps(result, ensure_ascii=False)
+    except ValueError as exc:
+        return json.dumps({"error": str(exc)}, ensure_ascii=False)
 
 
 @mcp.tool()
