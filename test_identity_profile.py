@@ -12,6 +12,7 @@ from agent_core import (
     rotate_profile_token,
     bootstrap_first_admin,
     recover_existing_admin_token,
+    set_existing_admin_token,
 )
 
 
@@ -158,6 +159,35 @@ class IdentityProfileTests(unittest.TestCase):
         with patch.dict("os.environ", {"AETHER_ADMIN_BOOTSTRAP_SECRET": "correct-secret"}):
             with self.assertRaisesRegex(ValueError, "exactly one existing admin"):
                 recover_existing_admin_token("correct-secret", self.db)
+
+
+    def test_client_generated_admin_token_is_saved_and_retry_safe(self):
+        secret = "test-bootstrap-secret"
+        replacement = "locally-generated-test-token-0123456789"
+        with patch.dict("os.environ", {"AETHER_ADMIN_BOOTSTRAP_SECRET": secret}):
+            admin = bootstrap_first_admin("Original Admin", secret, self.db)
+            first = set_existing_admin_token(secret, replacement, self.db)
+            second = set_existing_admin_token(secret, replacement, self.db)
+
+        self.assertTrue(first["token_set"])
+        self.assertTrue(first["retry_safe"])
+        self.assertEqual(first, second)
+        self.assertIsNone(authenticate_profile(admin["access_token"], self.db))
+        profile = authenticate_profile(replacement, self.db)
+        self.assertEqual(profile["user_id"], admin["user_id"])
+        self.assertEqual(profile["role"], "admin")
+
+    def test_client_generated_admin_token_rejects_invalid_secret_or_token(self):
+        with patch.dict("os.environ", {"AETHER_ADMIN_BOOTSTRAP_SECRET": "correct-secret"}):
+            with self.assertRaisesRegex(ValueError, "Invalid or missing"):
+                set_existing_admin_token("wrong-secret", "a" * 40, self.db)
+            with self.assertRaisesRegex(ValueError, "32-512"):
+                set_existing_admin_token("correct-secret", "short", self.db)
+
+    def test_client_generated_admin_token_requires_exactly_one_admin(self):
+        with patch.dict("os.environ", {"AETHER_ADMIN_BOOTSTRAP_SECRET": "correct-secret"}):
+            with self.assertRaisesRegex(ValueError, "exactly one existing admin"):
+                set_existing_admin_token("correct-secret", "a" * 40, self.db)
 
 
 
